@@ -242,6 +242,17 @@ else if (cmd === 'miss') {
   console.log('\n--- 用 present 給老師看（最多 4 張）---\n' + res.slice(0, 4).map(r => `${r.path}\t正解 ${r.truth}，BOT 答 ${r.pred}`).join('\n'));
 }
 
+// 改故事表：透過綁在故事表上的 Apps Script（只能改這份表的 4 個故事欄位，每次都留修改紀錄）
+else if (cmd === 'story-edit') {
+  const [l, field, mode] = args; const text = args.slice(3).join(' ');
+  const FIELDS = ['簡介', '與談人', '訪談內容', '導覽員補充'];
+  if (!l || !FIELDS.includes(field) || !['append', 'replace'].includes(mode) || !text) die(`用法：story-edit <地標> <${FIELDS.join('|')}> <append|replace> <文字>`);
+  const f = join(DATA, '.story_api_url'); if (!existsSync(f)) die('還沒設定改故事表的網址：請老師設定 data/.story_api_url；在那之前請同學直接打開故事表改');
+  let d; try { d = await (await fetch(readFileSync(f, 'utf8').trim(), { method: 'POST', body: JSON.stringify({ landmark: l, field, mode, text, who: 'huwei' }) })).json(); } catch (e) { die('連不到故事表：' + e.message); }
+  if (!d.ok) die('故事表沒改成功：' + d.error);
+  console.log(`✏️ 已改故事表：${d.landmark}／${d.field}（${mode === 'replace' ? '取代' : '加在最後'}）\n\n【改之前】${d.before || '（空白）'}\n\n【改之後】${d.after}\n\n已記在故事表的「修改紀錄」分頁，要改回去可以照著改。\n故事表：https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`);
+}
+
 else if (cmd === 'story') {
   const l = args[0]; if (!l) die('請說哪個地標，例如：story 虎尾驛');
   const all = await loadStories();
@@ -330,6 +341,7 @@ else {
   node huwei.mjs exam [--plain] [--limit N] [--only 地標]  考試
   node huwei.mjs miss [地標]            上次答錯的照片
   node huwei.mjs story <地標>           讀故事表（Google Sheet）
+  node huwei.mjs story-edit <地標> <欄位> <append|replace> <文字>  改故事表
   node huwei.mjs weather [鄉鎮]         雲林天氣（中央氣象署）
   node huwei.mjs search <問題>          上網查即時資訊（附來源）
   node huwei.mjs slim [N] / restore     （老師）相簿瘦身 / 還原
