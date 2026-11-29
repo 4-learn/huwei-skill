@@ -108,6 +108,22 @@ async function recognize(path, idx, { plain = false } = {}) {
   return { answer: ok ? r.name : '不認得', reason: r.reason, step: '① 以圖搜圖找前 3 名 → ② AI 看參考照確認', candidates: top3 };
 }
 
+// 故事：讀 Google Sheet「虎科同學 v3 故事表」（公開 CSV），每次即時讀，文史組改了馬上生效
+const STORY_SHEET = process.env.HUWEI_STORY_SHEET || (existsSync(join(DATA, 'story_sheet.txt')) ? readFileSync(join(DATA, 'story_sheet.txt'), 'utf8').trim() : '');
+function parseCSV(t) { const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (q) { if (c === '"' && t[i + 1] === '"') { f += '"'; i++; } else if (c === '"') q = false; else f += c; }
+    else if (c === '"') q = true; else if (c === ',') { row.push(f); f = ''; } else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; } else if (c !== '\r') f += c; }
+  if (f || row.length) { row.push(f); rows.push(row); } return rows; }
+async function loadStories() {
+  if (!STORY_SHEET) die('還沒設定故事表：請老師在 data/story_sheet.txt 填 Google Sheet ID');
+  const r = await fetch(`https://docs.google.com/spreadsheets/d/${STORY_SHEET}/export?format=csv`);
+  if (!r.ok) die(`讀不到故事表（HTTP ${r.status}），請老師確認 Sheet 是「知道連結的人可檢視」`);
+  const [hdr, ...rows] = parseCSV(await r.text());
+  return rows.filter(x => (x[0] || '').trim()).map(x => Object.fromEntries(hdr.map((h, i) => [h.split('（')[0].trim(), (x[i] || '').trim()])));
+}
+
+
 // ---------- 指令 ----------
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -164,10 +180,13 @@ else if (cmd === 'album') {
 else if (cmd === 'exam') {
   const li = args.indexOf('--limit'); const limit = li >= 0 ? +args[li + 1] : Infinity;
   const plain = args.includes('--plain');
+  const oi = args.indexOf('--only'); const only = oi >= 0 ? args[oi + 1] : null;
+  if (only && !labels().includes(only)) die(`「${only}」不在地標清單：${labels().join('、')}`);
   const idx = plain ? [] : await albumIndex();
   const items = [];
   for (const l of labels()) for (const p of listImgs(join(EXAM, l))) items.push({ truth: l, path: p, angle: /-難/.test(p) ? 'hard' : 'front' });
-  for (const p of listImgs(join(EXAM, '_非地標'))) items.push({ truth: '不認得', path: p, angle: 'neg' });
+  if (!only) for (const p of listImgs(join(EXAM, '_非地標'))) items.push({ truth: '不認得', path: p, angle: 'neg' });
+  if (only) items.splice(0, items.length, ...items.filter(it => it.truth === only));
   // --limit：每類（各地標 + 非地標）輪流抽，避免只考到前幾個地標
   const groups = {}; for (const it of items) (groups[it.truth] ||= []).push(it);
   const pick = []; const gs = Object.values(groups);
@@ -180,7 +199,7 @@ else if (cmd === 'exam') {
   await Promise.all(Array.from({ length: 6 }, worker)); saveVec();
   const rate = (k) => { const g = res.filter(r => r.angle === k); return g.length ? g.filter(r => r.ok).length / g.length : null; };
   const byL = labels().map(l => { const g = res.filter(r => r.truth === l); return [l, g.filter(r => r.ok).length, g.length]; });
-  const S = { time: new Date().toISOString(), mode: plain ? 'plain' : 'album', front: rate('front'), hard: rate('hard'), neg: rate('neg'), album: labels().reduce((s, l) => s + listImgs(join(ALBUM, l)).length, 0), byLabel: byL };
+  const S = { time: new Date().toISOString(), mode: (plain ? 'plain' : 'album') + (only ? ':' + only : ''), front: rate('front'), hard: rate('hard'), neg: rate('neg'), album: labels().reduce((s, l) => s + listImgs(join(ALBUM, l)).length, 0), byLabel: byL };
   const histF = join(OUT, 'history.json'); const hist = existsSync(histF) ? JSON.parse(readFileSync(histF)) : [];
   const prev = [...hist].reverse().find(h => h.mode === S.mode);
   hist.push(S); writeFileSync(histF, JSON.stringify(hist, null, 1)); writeFileSync(join(OUT, 'last-exam.json'), JSON.stringify(res, null, 1));
@@ -200,6 +219,37 @@ else if (cmd === 'miss') {
   for (const r of res) console.log(`❌ ${r.truth}（${r.angle === 'hard' ? '難角度' : r.angle === 'neg' ? '非地標' : '正面'}）→ BOT 答「${r.pred}」  ${r.path}`);
   console.log('\n💡 補救：去拍跟這張「同角度」的照片，加進正確地標的相簿');
   console.log('\n--- 用 present 給老師看（最多 4 張）---\n' + res.slice(0, 4).map(r => `${r.path}\t正解 ${r.truth}，BOT 答 ${r.pred}`).join('\n'));
+}
+
+else if (cmd === 'story') {
+  const l = args[0]; if (!l) die('請說哪個地標，例如：story 虎尾驛');
+  const all = await loadStories();
+  const st = all.find(x => x['地標'] === l);
+  if (!st) { console.log(`📖 故事表裡找不到「${l}」。\n故事表現有：${all.map(x => x['地標']).join('、')}\n→ 名字要跟相簿一樣；請文史組到故事表新增或改名：https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`); process.exit(0); }
+  console.log(`📖 ${st['正式名稱'] || l}\n`);
+  console.log(`【簡介】${st['簡介'] || '（還沒寫）'}`);
+  if (st['訪談內容']) console.log(`\n【訪談】${st['與談人'] ? st['與談人'] + '：' : ''}${st['訪談內容']}`);
+  if (st['導覽員補充']) console.log(`\n【導覽員補充】${st['導覽員補充']}`);
+  console.log(`\n來源：虎科同學 v3 故事表 https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`);
+}
+
+// 天氣：中央氣象署鄉鎮預報（F-D0047-025 雲林縣，每 3 小時，約 3 天）
+else if (cmd === 'weather') {
+  const town = (args[0] || '虎尾鎮').replace(/^雲林縣?/, '');
+  const town2 = /[鎮鄉市]$/.test(town) ? town : town + '鎮';
+  let key = process.env.CWA_API_KEY;
+  for (const f of [join(DATA, '.cwa_key'), join(HERE, '.cwa_key')]) if (!key && existsSync(f)) key = readFileSync(f, 'utf8').trim();
+  if (!key) die('找不到中央氣象署授權碼：請老師設定 data/.cwa_key');
+  const url = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/F-D0047-025?Authorization=${key}&LocationName=${encodeURIComponent(town2)}&ElementName=${encodeURIComponent('天氣預報綜合描述')}&format=JSON`;
+  let d; try { d = await (await fetch(url)).json(); } catch (e) { die('氣象署連線失敗：' + e.message); }
+  const loc = d?.records?.Locations?.[0]?.Location?.[0];
+  if (!loc) die(`氣象署查不到「雲林縣${town2}」，雲林以外的地方請用 search`);
+  const ts = loc.WeatherElement[0].Time;
+  const fmt = (s) => new Date(s).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', hour12: false });
+  console.log(`🌤 雲林縣${town2} 天氣預報（中央氣象署，每 3 小時）\n`);
+  for (const t of ts.slice(0, 16)) console.log(`${fmt(t.StartTime)}：${t.ElementValue[0].WeatherDescription.replace(/。$/, '')}`);
+  console.log(`\n來源：中央氣象署 鄉鎮天氣預報 https://www.cwa.gov.tw/V8/C/W/County/County.html?CID=10009`);
+  console.log(`查詢時間：${new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })}（台灣）`);
 }
 
 // 上網查即時資訊（OpenAI 內建 web_search），回答一定附來源與查詢時間
@@ -256,8 +306,10 @@ else {
   node huwei.mjs ask --plain <照片...>  不查相簿直接問 AI（對照組）
   node huwei.mjs add <地標> <照片...>   加進相簿
   node huwei.mjs album [地標]           相簿統計 / 看某個地標的照片
-  node huwei.mjs exam [--plain] [--limit N]  考試
+  node huwei.mjs exam [--plain] [--limit N] [--only 地標]  考試
   node huwei.mjs miss [地標]            上次答錯的照片
+  node huwei.mjs story <地標>           讀故事表（Google Sheet）
+  node huwei.mjs weather [鄉鎮]         雲林天氣（中央氣象署）
   node huwei.mjs search <問題>          上網查即時資訊（附來源）
   node huwei.mjs slim [N] / restore     （老師）相簿瘦身 / 還原
 地標：${labels().join('、')}`);
