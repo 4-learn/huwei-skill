@@ -166,7 +166,9 @@ else if (cmd === 'album' && args[0]) {
   const l = args[0]; if (!labels().includes(l)) die(`「${l}」不在地標清單：${labels().join('、')}`);
   const ps = listImgs(join(ALBUM, l)).sort();
   console.log(`📚 「${l}」相簿現在 ${ps.length} 張（u- 開頭是同學加的）`);
-  console.log('\n--- 用 present 給同學看（每行：路徑<TAB>說明）---\n' + ps.slice(0, 12).map((p, i) => `${p}\t${l} 第 ${i + 1} 張${basename(p).startsWith('u-') ? '（同學加的）' : ''}`).join('\n'));
+  const when = (p) => statSync(p).mtime.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  for (const [i, p] of ps.entries()) console.log(`  第 ${i + 1} 張：${basename(p).startsWith('u-') ? `同學加的，加入時間 ${when(p)}（台灣）` : '老師準備的原始相簿'}`);
+  console.log('\n--- 用 present 給同學看（每行：路徑<TAB>說明）---\n' + ps.slice(0, 12).map((p, i) => `${p}\t${l} 第 ${i + 1} 張${basename(p).startsWith('u-') ? '（同學加的，' + when(p) + '）' : ''}`).join('\n'));
   if (ps.length > 12) console.log(`（只列前 12 張，共 ${ps.length} 張）`);
 }
 
