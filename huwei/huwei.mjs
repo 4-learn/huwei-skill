@@ -79,7 +79,7 @@ async function askAI(content) {
       const d = await r.json(); if (d.error) throw new Error(d.error.message);
       const txt = d.output.filter(o => o.type === 'message').flatMap(o => o.content).filter(c => c.type === 'output_text').map(c => c.text).join(' ');
       const m = txt.match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : { name: 'unknown', reason: txt };
-      return { name: (j.name || 'unknown').trim(), reason: j.reason || '', tokens: d.usage?.input_tokens };
+      return { ...j, name: (j.name || 'unknown').trim(), reason: j.reason || '', tokens: d.usage?.input_tokens };
     } catch (e) { if (a === 2) return { name: 'error', reason: e.message }; await new Promise(r => setTimeout(r, 2000 * (a + 1))); }
   }
 }
@@ -96,7 +96,23 @@ async function recognize(path, idx, { plain = false } = {}) {
   const rank = Object.entries(best).map(([label, b]) => ({ label, score: +b.s.toFixed(3), path: b.path })).sort((a, b) => b.score - a.score);
   const top3 = rank.slice(0, 3);
   if (!top3.length) return { answer: '不認得', reason: '相簿是空的', step: '相簿是空的', candidates: [] };
-  if (top3[0].score < T_LOW) return { answer: '不認得', reason: `跟相簿最像的只有 ${top3[0].score}（門檻 ${T_LOW}）`, step: '① 以圖搜圖：太不像，直接說不認得', candidates: top3 };
+  const L = labels();
+  // 招牌檢查：只問「照片上有沒有寫地標名稱」，答案必須在地標清單裡、而且要抄出讀到的字
+  async function readSign() {
+    const r = await askAI([{ type: 'input_text', text: `只看照片上的文字：這棟建築**本身**有沒有掛著標示它名字的招牌、匾額或站牌，而且寫的是下面清單裡的地標名稱？\n地標清單：${L.join('、')}\n- 算：掛在建築正面、寫著建築名字的招牌或匾額（例：車站門楣上的「虎尾驛」）。\n- 不算：解說牌、說明牌、石碑內文裡「提到」某個地標；店家招牌；只寫「虎尾」；看不清楚。\n- 算的話：sign 填清單裡的名稱，text 照抄招牌上的字，kind 填「建築名稱招牌」。\n- 不算：sign 填空字串。\n只輸出 JSON：{"sign":"","text":"","kind":""}` }, imgPart(path)]);
+    if (!(r.sign && L.includes(r.sign)) || !/招牌/.test(r.kind || '')) return null;
+    // 讀到的字裡一定要真的有地標名稱（也接受由右往左寫的舊式匾額，例：驛尾虎）
+    const ALIAS = { '虎尾驛': ['虎尾驛'], '雲林布袋戲館': ['布袋戲館'], '雲林故事館': ['雲林故事館', '故事館'], '合同廳舍': ['合同廳舍'],
+      '虎尾糖廠': ['虎尾糖廠'], '糖廠酒精槽': ['酒精槽'], '糖廠宿舍': ['公差宿舍', '廠長宿舍'], '虎尾鐵橋': ['虎尾鐵橋', '虎尾溪鐵橋'] };
+    const t = (r.text || '').replace(/[\s「」『』"'、，,.。]/g, ''); const rev = [...t].reverse().join('');
+    const names = ALIAS[r.sign] || [r.sign];
+    return names.some(n => t.includes(n) || rev.includes(n)) ? r : null;
+  }
+  if (top3[0].score < T_LOW) {
+    const sg = await readSign();
+    if (sg) return { answer: sg.sign, reason: `照片上的招牌寫著「${sg.text}」`, step: '① 以圖搜圖：太不像 → ② AI 看招牌認出來', candidates: top3, bySign: true };
+    return { answer: '不認得', reason: `跟相簿最像的只有 ${top3[0].score}（門檻 ${T_LOW}）`, step: '① 以圖搜圖：太不像，直接說不認得', candidates: top3 };
+  }
   const parts = [{ type: 'input_text', text: '下面是 3 個候選地標，每個附上相簿裡最像的照片；最後一張是遊客拍的照片。\n判斷遊客照片是哪一個候選地標。如果都不是（例如附近的其他建築、食物、人像），name 回答 unknown。\n只輸出 JSON：{"name":"候選名稱或 unknown","reason":"一句話"}' }];
   for (const c of top3) {
     const sims = idx.filter(a => a.label === c.label).map(a => ({ s: cos(q, a.v), p: a.path })).sort((a, b) => b.s - a.s).slice(0, 2);
@@ -104,6 +120,9 @@ async function recognize(path, idx, { plain = false } = {}) {
   }
   parts.push({ type: 'input_text', text: '\n遊客照片：' }, imgPart(path));
   const r = await askAI(parts);
+  // 招牌優先：讀得到地標名稱，就以招牌為準
+  const sg = await readSign();
+  if (sg && sg.sign !== r.name) return { answer: sg.sign, reason: `照片上的招牌寫著「${sg.text}」（相簿最像的是 ${top3[0].label}，但招牌比較準）`, step: '① 以圖搜圖找前 3 名 → ② AI 看到招牌，以招牌為準', candidates: top3, bySign: true };
   const ok = top3.some(c => c.label === r.name);
   return { answer: ok ? r.name : '不認得', reason: r.reason, step: '① 以圖搜圖找前 3 名 → ② AI 看參考照確認', candidates: top3 };
 }
