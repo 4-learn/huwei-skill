@@ -257,7 +257,14 @@ else if (cmd === 'story') {
   const l = args[0]; if (!l) die('請說哪個地標，例如：story 虎尾驛');
   const all = await loadStories();
   const st = all.find(x => x['地標'] === l);
-  if (!st) { console.log(`📖 故事表裡找不到「${l}」。\n故事表現有：${all.map(x => x['地標']).join('、')}\n→ 名字要跟相簿一樣；請文史組到故事表新增或改名：https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`); process.exit(0); }
+  if (!st) {
+    const inAlbum = labels().includes(l);
+    const orphan = all.map(x => x['地標']).filter(n => !labels().includes(n));
+    console.log(`📖 故事表裡找不到「${l}」這一列，所以沒有故事可以講。` +
+      (inAlbum ? `\n「${l}」是相簿裡的正式名稱，故事表要用一樣的名字。` : '') +
+      (orphan.length ? `\n故事表裡有這些名字跟相簿對不上：${orphan.join('、')}（可能打錯或改了名字）` : '') +
+      `\n→ 請文史組到故事表把名字改成「${inAlbum ? l : '相簿裡的名稱'}」：https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`);
+    process.exit(0); }
   console.log(`📖 ${st['正式名稱'] || l}\n`);
   console.log(`【簡介】${st['簡介'] || '（還沒寫）'}`);
   if (st['訪談內容']) console.log(`\n【訪談】${st['與談人'] ? st['與談人'] + '：' : ''}${st['訪談內容']}`);
