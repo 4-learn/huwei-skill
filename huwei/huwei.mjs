@@ -318,6 +318,73 @@ else if (cmd === 'search') {
 
 else if (cmd === 'index') { const idx = await albumIndex(); console.log(`✅ 相簿索引完成：${idx.length} 張`); }
 
+// ---------- 同學自己的 skill ----------
+// 站台只認得「英文小寫、數字、-」的 skill 名稱（例：huwei-cat）；中文名稱會被整個略過，所以由這裡把關。
+else if (['skill-new', 'skill-edit', 'skills', 'skill-show'].includes(cmd)) {
+  const SKILLS = process.env.HUWEI_SKILLS_DIR || join(process.env.DSH_HOME || join(HERE, '..', '..'), 'skills');
+  const OK_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const SYSTEM = new Set(['epic', 'hive-new', 'hive-list', 'office-setup', 'connect-discord', 'connect-github']);
+  const front = (t) => { const m = t.match(/^---\n([\s\S]*?)\n---\n?/); if (!m) return null;
+    const g = (k) => { const v = (m[1].match(new RegExp('^' + k + ':\\s*(.*)$', 'm')) || [])[1]?.trim() || ''; try { return /^".*"$/.test(v) ? JSON.parse(v) : v; } catch { return v; } }; return { name: g('name'), desc: g('description'), title: g('title'), body: t.slice(m[0].length) }; };
+  const TOOLS = () => `<!-- huwei-tools:start（這段由 huwei 自動加上，不用改） -->
+## 可以用的工具（一律用這些，不要用其他方法）
+
+指令都這樣跑：\`node <huwei>/huwei.mjs <指令>\`，\`<huwei>\` 是跟這個 skill 放在同一層的 huwei/ 資料夾。
+
+| 要做的事 | 指令 |
+|---|---|
+| 認照片是哪個地標 | \`ask <照片>\`（不認得就照實說不認得，不准自己猜） |
+| 讀地標故事（故事表 Google Sheet） | \`story <地標>\`，**不要自己去開 Google Sheet 網址** |
+| 改故事表 | \`story-edit <地標> <欄位> <append|replace> <文字>\`（先給同學看、說好才寫） |
+| 雲林天氣 | \`weather [鄉鎮]\` |
+| 其他上網查（新聞、營業時間、交通） | \`search <關鍵字>\`，**不要用內建的 web_search** |
+| 看相簿／加照片 | \`album <地標>\`／\`add <地標> <照片>\` |
+
+地標名稱一律用相簿的：${labels().join('、')}。
+<!-- huwei-tools:end -->
+`;
+  const strip = (b) => b.replace(/<!-- huwei-tools:start[\s\S]*?huwei-tools:end -->\n?/, '').trim();
+  const readFM = (d) => { const f = join(SKILLS, d, 'SKILL.md'); return existsSync(f) ? front(readFileSync(f, 'utf8')) : null; };
+  const loadable = (d) => { const fm = readFM(d); if (!existsSync(join(SKILLS, d, 'SKILL.md'))) return '找不到 SKILL.md';
+    if (!fm) return '開頭沒有 --- name/description ---';
+    if (!OK_NAME.test(fm.name)) return `name「${fm.name}」不是英文小寫，站台不會載入`;
+    if (fm.name !== d) return `name「${fm.name}」跟資料夾「${d}」不一樣，站台不會載入`;
+    if (!fm.desc) return '沒有 description，站台不知道什麼時候用'; return ''; };
+
+  if (cmd === 'skills') {
+    const dirs = existsSync(SKILLS) ? readdirSync(SKILLS).filter(d => statSync(join(SKILLS, d)).isDirectory()) : [];
+    const course = dirs.filter(d => !SYSTEM.has(d)).sort();
+    console.log(`🧩 課程用的 skill（${course.length} 個；站台系統內建的不列）：\n`);
+    for (const d of course) { const err = loadable(d); const fm = readFM(d) || {};
+      console.log(`${err ? '⚠️' : '✅'} ${d}${fm.title ? `（${fm.title}）` : ''}：${fm.desc || '-'}${err ? `\n   → 沒有生效：${err}。請說「幫我修好 ${d}」` : ''}`); }
+    process.exit(0);
+  }
+  if (cmd === 'skill-show') {
+    const n = args[0]; if (!n || !existsSync(join(SKILLS, n, 'SKILL.md'))) die(`找不到 skill「${n || ''}」`);
+    const fm = readFM(n); console.log(`---\nname: ${fm.name}\n${fm.title ? `title: ${fm.title}\n` : ''}description: ${fm.desc}\n---\n\n${strip(fm.body)}`); process.exit(0);
+  }
+  // skill-new <英文名> <中文名> <內容檔>     skill-edit <英文名> <內容檔>
+  const n = args[0]; const title = cmd === 'skill-new' ? args[1] : null; const file = cmd === 'skill-new' ? args[2] : args[1];
+  if (!n || !OK_NAME.test(n)) die(`名稱「${n || ''}」不行：只能用英文小寫、數字和 -（例：huwei-cat）。中文名字放在第二個參數`);
+  if (SYSTEM.has(n) || n === 'huwei') die(`「${n}」是系統或課程助教本身，不能用這個名字`);
+  if (!file || !existsSync(file)) die('請先把 skill 內容（description 一行 + 規則）寫進一個暫存檔，再把檔案路徑給我');
+  const dir = join(SKILLS, n);
+  if (cmd === 'skill-new' && existsSync(dir)) die(`「${n}」已經有了，要改請用 skill-edit`);
+  if (cmd === 'skill-edit' && !existsSync(dir)) die(`沒有「${n}」，要新建請用 skill-new`);
+  const raw = readFileSync(file, 'utf8').trim();
+  const fm0 = raw.startsWith('---') ? front(raw) : null;
+  const old = cmd === 'skill-edit' ? readFM(n) : null;
+  let desc = fm0?.desc || raw.match(/^description[:：]\s*(.+)$/m)?.[1]?.trim() || old?.desc || '';
+  const body = strip((fm0 ? fm0.body : raw).replace(/^description[:：].*$/m, '').replace(/^(name|title)[:：].*$/mg, ''));
+  const t = title || fm0?.title || old?.title || '';
+  if (!desc) die('缺 description：要寫一句「什麼時候用」，而且要有關鍵字（例：同學說「用導覽貓」或問虎尾地標故事時使用）');
+  if (t && !desc.includes(t)) desc = `「${t}」：${desc}；同學說「用${t}」時也用這個`;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${n}\n${t ? `title: ${JSON.stringify(t)}\n` : ''}description: ${JSON.stringify(desc)}\n---\n\n${TOOLS()}\n${body}\n`);
+  const err = loadable(n); if (err) die('寫好了但站台不會載入：' + err);
+  console.log(`✅ ${cmd === 'skill-new' ? '已建立' : '已修改'} skill：${n}${t ? `（${t}）` : ''}\n已檢查：名稱合法、站台可以載入、已附上 huwei 工具說明。\n👉 請**開一個新對話**，說「用${t || n}，……」試試。\n\n--- 內容 ---\n---\nname: ${n}\n${t ? `title: ${t}\n` : ''}description: ${desc}\n---\n\n${body}`);
+}
+
 // 老師用：上課前把相簿瘦身（每個地標只留 N 張），完整版備份到 data/album-full/
 else if (cmd === 'slim') {
   const { renameSync, rmSync, cpSync } = await import('node:fs');
@@ -351,6 +418,8 @@ else {
   node huwei.mjs story-edit <地標> <欄位> <append|replace> <文字>  改故事表
   node huwei.mjs weather [鄉鎮]         雲林天氣（中央氣象署）
   node huwei.mjs search <問題>          上網查即時資訊（附來源）
+  node huwei.mjs skills                 列出課程 skill（標出沒生效的）
+  node huwei.mjs skill-new <英文名> <中文名> <內容檔> / skill-edit <英文名> <內容檔> / skill-show <英文名>
   node huwei.mjs slim [N] / restore     （老師）相簿瘦身 / 還原
 地標：${labels().join('、')}`);
 }
