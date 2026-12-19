@@ -102,6 +102,7 @@ const personaQuick = () => { const list = (cfg().personas || []).slice(0, 12); i
 const msg = (text) => { const q = personaQuick(); return { type: 'text', text: text.slice(0, 4900), ...(q ? { quickReply: q } : {}) }; };
 async function reply(token, u, text) { if (!(await line('message/reply', { replyToken: token, messages: [msg(text)] }))) await line('message/push', { to: u, messages: [msg(text)] }); }
 async function downloadImage(id) {
+  if (String(id).startsWith('local:') && process.env.HUWEI_LINE_TEST === '1') return join(STATE, 'test', String(id).slice(6).replace(/[^\w.-]/g, ''));   // 只給測試用
   const r = await fetch(`https://api-data.line.me/v2/bot/message/${id}/content`, { headers: { Authorization: 'Bearer ' + LINE_TOKEN } });
   const f = join('/tmp', `line-${id}.jpg`); writeFileSync(f, Buffer.from(await r.arrayBuffer())); return f;
 }
