@@ -51,6 +51,7 @@ async function ai(input, tools) {
 const outText = (d) => (d.output || []).filter(o => o.type === 'message').flatMap(o => o.content).filter(c => c.type === 'output_text').map(c => c.text).join('\n').trim();
 const RULES = `你是虎尾地標導覽 LINE 機器人，回覆用繁體中文、手機好讀，**200 字以內**，不要用 markdown 標題或表格。
 - 故事、歷史只能用我給你的「故事表」內容，故事表沒有就說「故事表裡還沒有這段」，不准自己編。
+- 放在「」裡的引言必須是故事表原文一字不改，不能改寫。
 - 天氣、營業時間、新聞這類資訊只能用我給你的查詢結果，要附來源；沒有就說查不到。
 - 不認得的地標就說不認得，不要猜。`;
 const withPersona = (p) => p ? `${RULES}\n\n以下是這次要用的口吻（${p.title}），只學它的說話方式，事實規則以上面為準：\n${p.body}` : RULES;
@@ -62,7 +63,7 @@ async function replyPhoto(u, file) {
   const st = await huweiJSON(['story', r.answer]);
   const p = personaOf(u);
   const d = await ai([{ role: 'system', content: withPersona(p) },
-    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請用 2–4 句介紹，第一句說出地標名稱；有訪談就引用一句並寫出與談人。最後一行寫「📖 資料：虎科同學故事表」。` }]);
+    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請用 2–4 句介紹，第一句說出地標名稱；有訪談就**一字不改地**摘錄訪談內容裡的一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人；找不到適合的句子就不要引用。最後一行寫「📖 資料：虎科同學故事表」。` }]);
   return outText(d) || `這是${r.answer}！`;
 }
 
