@@ -144,9 +144,21 @@ async function loadStories() {
 
 
 // ---------- 指令 ----------
-const [cmd, ...args] = process.argv.slice(2);
+const JSON_OUT = process.argv.includes('--json');
+const [cmd, ...args] = process.argv.slice(2).filter(a => a !== '--json');
 
-if (cmd === 'ask') {
+// --json：給 LINE 程式用，輸出一行 JSON（不印給人看的文字）
+
+if (cmd === 'ask' && JSON_OUT) {
+  const f = args[0]; if (!f || !existsSync(f) || !isImage(f)) { console.log(JSON.stringify({ ok: false, error: 'not-image' })); process.exit(0); }
+  const r = await recognize(f, await albumIndex()); saveVec();
+  console.log(JSON.stringify({ ok: true, answer: r.answer, step: r.step, reason: r.reason, bySign: !!r.bySign, top: (r.candidates || []).map(c => ({ label: c.label, score: c.score })) }));
+}
+else if (cmd === 'story' && JSON_OUT) {
+  const all = await loadStories(); const st = all.find(x => x['地標'] === args[0]) || null;
+  console.log(JSON.stringify({ ok: !!st, story: st, sheet: `https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit` }));
+}
+else if (cmd === 'ask') {
   const plain = args[0] === '--plain'; const files = plain ? args.slice(1) : args;
   if (!files.length) die('請附上照片路徑');
   const idx = plain ? [] : await albumIndex();

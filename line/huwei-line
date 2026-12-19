@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# 老師用：虎科同學 LINE BOT 開關、口吻、密語
+# 用法：huwei-line status | on | off | mode class|closed | persona list|<英文名>|off | passwd | owner <userId> | log [n]
+set -e
+BASE=/srv/huwei-line; STATE=$BASE/state; CFG=$STATE/config.json; TOKEN=$(sudo cat $BASE/secrets/line.token)
+CLASS_URL="https://nfu-webhook.4impact.cc/webhook"; HOME_URL="https://swarm.4impact.cc/webhook/line/yillkid"
+api(){ curl -s -m 20 "$@" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'; }
+cfg(){ sudo python3 - "$CFG" "$@" <<'PY'
+import json,sys,os
+f=sys.argv[1]; c=json.load(open(f)) if os.path.exists(f) else {}
+op=sys.argv[2:]
+if op[0]=='get': print(json.dumps(c,ensure_ascii=False))
+elif op[0]=='set': c[op[1]]=json.loads(op[2]); json.dump(c,open(f,'w'),ensure_ascii=False,indent=2)
+PY
+}
+hook(){ api -X PUT https://api.line.me/v2/bot/channel/webhook/endpoint -d "{\"endpoint\":\"$1\"}" >/dev/null; sleep 1; api -X POST https://api.line.me/v2/bot/channel/webhook/test -d '{}' | python3 -c "import sys,json;d=json.load(sys.stdin);print('  LINE 測試：', '✅ 通' if d.get('success') else '❌ '+str(d))"; }
+case "$1" in
+  status)
+    echo "webhook：$(api https://api.line.me/v2/bot/channel/webhook/endpoint | python3 -c 'import sys,json;print(json.load(sys.stdin).get("endpoint"))')"
+    cfg get | python3 -c 'import sys,json;c=json.load(sys.stdin);print("模式：",c.get("mode","closed"));print("口吻：",", ".join(p.get("title",p["name"])+"("+p["name"]+")" for p in c.get("personas",[])) or "（沒有）");print("預設口吻：",c.get("defaultPersona") or "標準版");print("密語：","已設定" if c.get("passHash") else "未設定")'
+    curl -s -m 5 http://127.0.0.1:8021/healthz; echo ;;
+  on)  cfg set mode '"class"'; echo "→ 上課模式，webhook 切到虎科同學"; hook "$CLASS_URL" ;;
+  off) cfg set mode '"closed"'; echo "→ 下課，webhook 切回家庭 BOT"; hook "$HOME_URL" ;;
+  mode) cfg set mode "\"$2\""; echo "模式：$2（webhook 不動）" ;;
+  persona)
+    if [ "$2" = list ] || [ -z "$2" ]; then cfg get | python3 -c 'import sys,json;[print(p["name"],p.get("title",""),p.get("group","")) for p in json.load(sys.stdin).get("personas",[])]';
+      echo "--- 站台上可上架的："; ls /srv/sites/4-learn/dsh-home/skills | grep -E '^[a-z0-9-]+$' | grep -v -E '^(huwei|epic|hive-.*|office-setup|connect-.*)$';
+    elif [ "$2" = off ]; then cfg set defaultPersona null; echo "預設口吻：標準版";
+    else cfg set defaultPersona "\"$2\""; echo "預設口吻：$2（遊客沒選按鈕時用這個）"; fi ;;
+  passwd)
+    read -rsp "新密語（不會顯示）：" P; echo
+    sudo python3 - "$CFG" "$P" <<'PY'
+import json,sys,os,hashlib,secrets
+f,p=sys.argv[1],sys.argv[2]; c=json.load(open(f)) if os.path.exists(f) else {}
+salt=secrets.token_hex(8); c['passSalt']=salt; c['passHash']=hashlib.scrypt(p.encode(),salt=salt.encode(),n=16384,r=8,p=1,dklen=32).hex(); c['passGen']=c.get('passGen',0)+1
+json.dump(c,open(f,'w'),ensure_ascii=False,indent=2); print('✅ 密語已更新，所有舊通行證立刻作廢')
+PY
+    ;;
+  owner) cfg set owner "\"$2\""; cfg set passthrough "\"$HOME_URL\""; echo "老師 userId 設定好：你的訊息會轉給家庭 BOT" ;;
+  log) sudo tail -n "${2:-20}" $STATE/line-log.jsonl ;;
+  *) sed -n 2,3p "$0" ;;
+esac
