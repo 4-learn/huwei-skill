@@ -332,6 +332,29 @@ else if (cmd === 'index') { const idx = await albumIndex(); console.log(`✅ 相
 
 // ---------- 同學自己的 skill ----------
 // 站台只認得「英文小寫、數字、-」的 skill 名稱（例：huwei-cat）；中文名稱會被整個略過，所以由這裡把關。
+// ---------- LINE 後台（第 3 週）：密語換 30 分鐘通行證，守門的是 LINE 程式，不是這裡 ----------
+else if (['line-login', 'line-status', 'line-publish', 'line-unpublish', 'line-log', 'line-logout'].includes(cmd)) {
+  const BASE = (existsSync(join(DATA, 'line_admin_url.txt')) ? readFileSync(join(DATA, 'line_admin_url.txt'), 'utf8').trim() : '');
+  if (!BASE) die('LINE 後台還沒開，請老師設定');
+  const PASS_F = join(DATA, '.line_pass');   // 通行證（30 分鐘就失效），不是密語
+  const call = async (path, body = {}, tok) => { const r = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(body) }); try { return await r.json(); } catch { return { ok: false, error: `HTTP ${r.status}` }; } };
+  const tok = existsSync(PASS_F) ? readFileSync(PASS_F, 'utf8').trim() : '';
+  if (cmd === 'line-login') {
+    const [pass, ...g] = args; if (!pass) die('用法：line-login <密語> [組別]');
+    const d = await call('/login', { pass, group: g.join(' ') }); if (!d.ok) die(d.error || '登入失敗');
+    writeFileSync(PASS_F, d.pass); console.log(`🔓 進入後台了，通行證 ${d.minutes} 分鐘內有效。（密語沒有存起來）`); process.exit(0);
+  }
+  if (cmd === 'line-logout') { if (existsSync(PASS_F)) writeFileSync(PASS_F, ''); console.log('🔒 已離開後台'); process.exit(0); }
+  if (!tok) die('還沒進後台：請同學說「進入後台：<密語>」');
+  if (cmd === 'line-status') { const d = await call('/status', {}, tok); if (!d.ok) die(d.error);
+    console.log(`📡 LINE 狀態：${d.mode === 'class' ? '上課中（開放）' : '關閉'}\n上架中的口吻：${d.personas.map(p => `${p.title}（${p.name}，${p.group || '老師'}）`).join('、') || '（沒有）'}\n遊客 ${d.visitors} 人、訊息 ${d.messages} 則\n通行證剩 ${d.minutesLeft} 分鐘`); }
+  if (cmd === 'line-publish') { const [n, ...t] = args; const d = await call('/publish', { name: n, title: t.join(' ') }, tok); if (!d.ok) die(d.error);
+    console.log(`✅ 已上架「${t.join(' ') || n}」。LINE 上的遊客按下面的按鈕就能換成這個口吻。\n現在有：${d.personas.map(p => p.title).join('、')}`); }
+  if (cmd === 'line-unpublish') { const d = await call('/unpublish', { name: args[0] }, tok); if (!d.ok) die(d.error); console.log(`🗑 已下架。現在有：${d.personas.map(p => p.title).join('、') || '（沒有）'}`); }
+  if (cmd === 'line-log') { const d = await call('/log', { n: +args[0] || 20 }, tok); if (!d.ok) die(d.error);
+    console.log('📜 LINE 最近的問題（遊客已匿名）：\n' + d.items.map(x => `${x.time} ${x.who}｜${x.kind === 'image' ? '📷 照片' : x.q}\n   → ${String(x.a).replace(/\n/g, ' ').slice(0, 80)}…（${x.sec} 秒${x.persona ? '，' + x.persona : ''}）`).join('\n')); }
+}
+
 else if (['skill-new', 'skill-edit', 'skills', 'skill-show'].includes(cmd)) {
   const SKILLS = process.env.HUWEI_SKILLS_DIR || join(process.env.DSH_HOME || join(HERE, '..', '..'), 'skills');
   const OK_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -432,6 +455,7 @@ else {
   node huwei.mjs search <問題>          上網查即時資訊（附來源）
   node huwei.mjs skills                 列出課程 skill（標出沒生效的）
   node huwei.mjs skill-new <英文名> <中文名> <內容檔> / skill-edit <英文名> <內容檔> / skill-show <英文名>
+  node huwei.mjs line-login <密語> [組別] / line-status / line-publish <英文名> <中文名> / line-unpublish <英文名> / line-log [n] / line-logout
   node huwei.mjs slim [N] / restore     （老師）相簿瘦身 / 還原
 地標：${labels().join('、')}`);
 }
