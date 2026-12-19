@@ -1,0 +1,121 @@
+# 虎科同學 第 3 週：LINE BOT 操作手冊（老師用）
+
+> 這份是老師自己用的，**不要分享給學生**。裡面沒有密語和金鑰。
+
+## 相關連結
+
+- 第 3 週簡報：<https://docs.google.com/presentation/d/1TzuVFhQcXRXY9MM3NWO-9FkLPr0VFa_XrXj1ynWeX4s/edit>
+- bug 回報表（學生可編輯）：<https://docs.google.com/spreadsheets/d/132lhY0d7eVPQ0MC_BQSMt00L_r1wau1yyFfC1D0U_Zw/edit>
+- 故事表：<https://docs.google.com/spreadsheets/d/119pAS6GOfOuG-8-Z0whtJMir1UR41_VsgllDkP5N-W8/edit>
+- 站台：<https://4-learn.4impact.cc>（admin）
+
+## 已經排好的自動切換（cms-server `at`）
+
+| 時間 | 指令 | 看排程 | 取消 |
+|---|---|---|---|
+| 12/21 07:45 | `huwei-line on` | `sudo atq` | `sudo atrm <編號>` |
+| 12/21 10:30 | `huwei-line off` | 同上 | 同上 |
+
+執行結果寫在 `/srv/huwei-line/state/schedule.log`。
+
+## 已經設定好
+
+- 你的 LINE userId 已設為 owner：**上課時你自己傳給 AI 貓咪的訊息，照樣轉給家庭 BOT**。
+- 模式目前是 `closed`；密語**還沒設**，請上課前一晚 `sudo huwei-line passwd`。
+
+## 架構一句話
+
+遊客的 LINE（借用 AI 貓咪 `@649yjgnv`）→ `nfu-webhook.4impact.cc/line` → cms-server 上的 `huwei-line` 容器 → 呼叫站台同一份 huwei（相簿、故事表、天氣、上網查）→ 回覆 LINE。
+
+- 程式：<https://github.com/4-learn/huwei-skill/tree/main/line>
+- 容器：`huwei-line`（cms-server，`127.0.0.1:8021`，`--restart unless-stopped`）
+- 設定與紀錄：`/srv/huwei-line/state/`（`config.json`、`line-log.jsonl`）
+- 金鑰：`/srv/huwei-line/secrets/`（權限 400，只有容器讀得到）
+
+## 每次都先登入 cms-server
+
+```bash
+ssh gcp          # 或 ssh yillkid@cms-server
+```
+
+## 老師腳本 `huwei-line`
+
+| 指令 | 做什麼 |
+|---|---|
+| `sudo huwei-line status` | 看 webhook 指到哪、上課／關閉、上架的口吻、密語有沒有設 |
+| `sudo huwei-line on` | **上課**：開放，AI 貓咪的 webhook 切到虎科同學，並請 LINE 測一次 |
+| `sudo huwei-line off` | **下課**：關閉，webhook 切回家庭 BOT（`swarm.4impact.cc/webhook/line/yillkid`） |
+| `sudo huwei-line mode class` | 只開放，不動 webhook |
+| `sudo huwei-line mode closed` | 只關閉，不動 webhook（有人傳來就回「課程已經結束」） |
+| `sudo huwei-line passwd` | **設定／更換後台密語**（輸入時不顯示），舊的通行證立刻全部失效 |
+| `sudo huwei-line persona list` | 看上架中的口吻、站台上可以上架的 skill |
+| `sudo huwei-line persona huwei-uncle` | 設預設口吻（遊客沒按按鈕時用這個） |
+| `sudo huwei-line persona off` | 預設口吻改回標準版 |
+| `sudo huwei-line owner <你的 userId>` | 你自己傳的訊息照樣轉給家庭 BOT |
+| `sudo huwei-line log 20` | 看最近 20 筆 LINE 紀錄（遊客已匿名） |
+
+## 上課當天流程（12/21）
+
+| 時間 | 誰 | 做什麼 |
+|---|---|---|
+| 前一晚 | 老師 | `sudo huwei-line passwd` 設今天的密語 |
+| 07:45 | 自動排程 | `huwei-line on`（也可以手動） |
+| 07:50 | 老師 | 用手機傳一張照片給 AI 貓咪，確認有回 |
+| 09:02 | 老師 | 公布密語給學生（第三部：後台模式） |
+| 09:45 | 老師 | **現場** `sudo huwei-line passwd` 換掉密語，請學生再試一次 → 看到「通行證已過期」 |
+| 10:30 | 自動排程 | `huwei-line off`，webhook 切回家庭 BOT |
+
+## 學生在站台上用的後台指令
+
+學生在 4-learn 站台用說的，AI 會呼叫 huwei：
+
+| 學生說 | 背後的指令 |
+|---|---|
+| 「進入後台：<密語>，我們是第 2 組」 | `line-login <密語> 第 2 組` → 拿到 30 分鐘通行證 |
+| 「把 huwei-cat 上架到 LINE，叫導覽貓」 | `line-publish huwei-cat 導覽貓` |
+| 「下架導覽貓」 | `line-unpublish huwei-cat` |
+| 「LINE 現在怎樣？」 | `line-status` |
+| 「LINE 上大家問了什麼？」 | `line-log 20` |
+| 「離開後台」 | `line-logout` |
+
+- 密語**只存在 cms-server**（雜湊過），站台上找不到。
+- 錯 10 次會鎖 10 分鐘。
+- 學生**不能**開關 LINE、不能換密語。
+
+## 出事怎麼救
+
+| 狀況 | 怎麼做 |
+|---|---|
+| LINE 都沒回 | `sudo huwei-line status` 看 webhook；`curl -s http://127.0.0.1:8021/healthz` 看程式活著沒 |
+| 程式掛了 | `sudo docker restart huwei-line` |
+| 程式一直壞 | `sudo huwei-line off` 先切回家庭 BOT，課堂改用站台示範 |
+| 要重新部署 | `sudo bash /srv/huwei-line/run.sh` |
+| 看錯誤 | `sudo docker logs --tail 50 huwei-line`；`sudo tail /srv/huwei-line/state/line-log.jsonl` |
+| 我（ssh）連不上，只有一台能 curl 的電腦 | 見下方「緊急切回家庭 BOT」 |
+
+### 緊急切回家庭 BOT（不需要 LINE Developers 後台）
+
+token 在 `.swarm/keys/shared/line-ai-cat.token`，**不要貼進任何對話**：
+
+```bash
+curl -X PUT https://api.line.me/v2/bot/channel/webhook/endpoint \
+  -H "Authorization: Bearer $(cat line-ai-cat.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"endpoint":"https://swarm.4impact.cc/webhook/line/yillkid"}'
+```
+
+## Cloudflare tunnel（不用動，備查）
+
+`/etc/cloudflared/config.yml`，`nfu-webhook.4impact.cc`：
+
+- `/line`、`/admin` → `localhost:8021`（新：huwei-line）
+- 其他路徑 → `localhost:8001`（舊：rag-kit Gemini 版，沒動）
+
+改之前的備份：`/etc/cloudflared/config.yml.bak-huwei-line-*`。
+⚠️ `systemctl restart cloudflared` 會讓整條 tunnel 斷約 1 分鐘（4-learn、eva-admin 等都會斷），**上課中不要重啟**。
+
+## 課後收尾
+
+1. `sudo huwei-line off`（排程會自動做）
+2. 要完全停掉：`sudo docker stop huwei-line`
+3. 虎科同學帳號（`@782quqvn`）的 webhook 目前指到 `linebot.zheforge.com/line/second`（KZ Studio），之後再處理
