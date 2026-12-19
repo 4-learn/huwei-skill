@@ -12,6 +12,7 @@ op=sys.argv[2:]
 if op[0]=='get': print(json.dumps(c,ensure_ascii=False))
 elif op[0]=='set': c[op[1]]=json.loads(op[2]); json.dump(c,open(f,'w'),ensure_ascii=False,indent=2)
 PY
+sudo chown 1005:1006 "$CFG"
 }
 hook(){ api -X PUT https://api.line.me/v2/bot/channel/webhook/endpoint -d "{\"endpoint\":\"$1\"}" >/dev/null; sleep 1; api -X POST https://api.line.me/v2/bot/channel/webhook/test -d '{}' | python3 -c "import sys,json;d=json.load(sys.stdin);print('  LINE 測試：', '✅ 通' if d.get('success') else '❌ '+str(d))"; }
 case "$1" in
@@ -35,6 +36,7 @@ f,p=sys.argv[1],sys.argv[2]; c=json.load(open(f)) if os.path.exists(f) else {}
 salt=secrets.token_hex(8); c['passSalt']=salt; c['passHash']=hashlib.scrypt(p.encode(),salt=salt.encode(),n=16384,r=8,p=1,dklen=32).hex(); c['passGen']=c.get('passGen',0)+1
 json.dump(c,open(f,'w'),ensure_ascii=False,indent=2); print('✅ 密語已更新，所有舊通行證立刻作廢')
 PY
+    sudo chown 1005:1006 "$CFG"
     ;;
   owner) cfg set owner "\"$2\""; cfg set passthrough "\"$HOME_URL\""; echo "老師 userId 設定好：你的訊息會轉給家庭 BOT" ;;
   log) sudo tail -n "${2:-20}" $STATE/line-log.jsonl ;;

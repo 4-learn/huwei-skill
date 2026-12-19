@@ -168,7 +168,7 @@ async function admin(req, url, body) {
 const readLog = () => existsSync(join(STATE, 'line-log.jsonl')) ? readFileSync(join(STATE, 'line-log.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }) : [];
 
 // ---------- HTTP ----------
-http.createServer(async (req, res) => {
+http.createServer(async (req, res) => { try {
   const url = new URL(req.url, 'http://x'); const chunks = []; for await (const c of req) chunks.push(c); const raw = Buffer.concat(chunks);
   const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
   if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true, mode: cfg().mode || 'closed' });
@@ -185,4 +185,7 @@ http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && url.pathname.startsWith('/admin/')) { let b = {}; try { b = JSON.parse(raw.toString() || '{}'); } catch {} const [code, o] = await admin(req, url, b); return send(code, o); }
   send(404, { ok: false });
-}).listen(PORT, () => console.log(`huwei-line on :${PORT}`));
+} catch (e) { log({ ev: 'error', e: String(e).slice(0, 300) }); try { res.writeHead(500); res.end('{"ok":false}'); } catch {} } }).listen(PORT, () => console.log(`huwei-line on :${PORT}`));
+
+process.on('uncaughtException', (e) => log({ ev: 'fatal', e: String(e).slice(0, 300) }));
+process.on('unhandledRejection', (e) => log({ ev: 'fatal', e: String(e).slice(0, 300) }));
