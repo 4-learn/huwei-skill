@@ -3,7 +3,7 @@
 # 用法：huwei-line status | on | off | mode class|closed | persona list|<英文名>|off | passwd | owner <userId> | log [n]
 set -e
 BASE=/srv/huwei-line; STATE=$BASE/state; CFG=$STATE/config.json; TOKEN=$(sudo cat $BASE/secrets/line.token)
-CLASS_URL="https://nfu-webhook.4impact.cc/webhook"; HOME_URL="https://swarm.4impact.cc/webhook/line/yillkid"
+CLASS_URL="https://nfu-webhook.4impact.cc/line"; HOME_URL="https://swarm.4impact.cc/webhook/line/yillkid"
 api(){ curl -s -m 20 "$@" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'; }
 cfg(){ sudo python3 - "$CFG" "$@" <<'PY'
 import json,sys,os

@@ -171,8 +171,8 @@ const readLog = () => existsSync(join(STATE, 'line-log.jsonl')) ? readFileSync(j
 http.createServer(async (req, res) => { try {
   const url = new URL(req.url, 'http://x'); const chunks = []; for await (const c of req) chunks.push(c); const raw = Buffer.concat(chunks);
   const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
-  if (req.method === 'GET' && url.pathname === '/healthz') return send(200, { ok: true, mode: cfg().mode || 'closed' });
-  if (req.method === 'POST' && url.pathname === '/webhook') {
+  if (req.method === 'GET' && ['/healthz', '/line/healthz'].includes(url.pathname)) return send(200, { ok: true, mode: cfg().mode || 'closed' });
+  if (req.method === 'POST' && (url.pathname === '/webhook' || url.pathname === '/line')) {
     const sig = req.headers['x-line-signature'] || '';
     const ok = sig && crypto.createHmac('sha256', LINE_SECRET).update(raw).digest('base64') === sig;
     if (!ok) return send(401, { ok: false });
