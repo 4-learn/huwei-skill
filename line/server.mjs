@@ -47,10 +47,29 @@ const AUD_F = process.env.AUDIENCES_FILE || '/app/audiences.md';
 function audiences() {
   if (!existsSync(AUD_F)) return [];
   return readFileSync(AUD_F, 'utf8').split(/^## /m).slice(1).map(b => { const [h, ...r] = b.split('\n'); const [code, label] = h.split('｜').map(x => x.trim());
-    return { code, label: label || code, rules: r.join('\n').trim() }; }).filter(a => a.code);
+    const lines = r.join('\n').trim().split('\n'); const ackL = lines.find(l => /記住時[:：]/.test(l)) || '';
+    return { code, label: label || code, ack: ackL.replace(/^[-\s]*記住時[:：]\s*/, '').trim(), rules: lines.filter(l => l !== ackL).join('\n').trim() }; }).filter(a => a.code);
 }
 const audienceOf = (u) => { const c = cfg(); const code = (c.who || {})[u] || 'general'; return audiences().find(a => a.code === code) || audiences().find(a => a.code === 'general') || null; };
 const setAudience = (u, code) => { const c = cfg(); c.who = { ...(c.who || {}), [u]: code }; saveCfg(c); };
+const whereOf = (u) => (cfg().where || {})[u] || '';
+// 遊客隨口說出身分或位置（不限「我是…」開頭）→ 記下來；同時符合多種時，audiences.md 排越上面越優先
+async function detectIntro(u, text) {
+  if (!/我|帶|小孩|孩子|小朋友|兒子|女兒|爸|媽|阿公|阿嬤|爺|奶|員工|上班|報告|作業|學生|第一次|門口|現在在|旁邊|附近/.test(text)) return null;
+  const list = audiences().filter(a => a.code !== 'general');
+  const d = await ai([{ role: 'system', content: `判斷遊客這句話有沒有說出「自己是哪一種遊客」或「自己現在在哪裡」。可以同時符合好幾種。\n種類代號：\n${list.map(a => `${a.code}：${a.label}`).join('\n')}\n只輸出 JSON：{"who":["代號",...],"where":"遊客自己說的位置，沒有就空字串","only_intro":這句話是否只是在自我介紹、沒有其他問題(true/false)}` }, { role: 'user', content: text }]);
+  let j = {}; try { j = JSON.parse(outText(d).replace(/^```json|```$/g, '').trim()); } catch { return null; }
+  const hits = list.filter(a => (j.who || []).includes(a.code));   // 依 audiences.md 的順序 = 優先序
+  const a = hits[0] || null; const where = String(j.where || '').slice(0, 40);
+  const c = cfg(); const prevWho = (c.who || {})[u], prevWhere = (c.where || {})[u] || '';
+  const changed = (a && a.code !== prevWho) || (where && where !== prevWhere);
+  if (a) c.who = { ...(c.who || {}), [u]: a.code }; if (where) c.where = { ...(c.where || {}), [u]: where }; if (a || where) saveCfg(c);
+  if (!changed) return { onlyIntro: !!j.only_intro, ack: '' };
+  log({ ev: 'who', u: anon(u), said: text.slice(0, 80), to: a?.code || prevWho || 'general', where, also: hits.slice(1).map(x => x.code) });
+  const cur = a || audienceOf(u);
+  const ack = `好，我記住了：${a ? `你是「${a.label}」` : ''}${a && where ? '，' : ''}${where ? `你現在在${where}` : ''}。${a ? (a.ack || '') : ''}`;
+  return { onlyIntro: !!j.only_intro, ack, cur };
+}
 const askWho = () => ({ items: audiences().filter(a => a.code !== 'general').slice(0, 12).map(a => ({ type: 'action', action: { type: 'message', label: a.label.slice(0, 20), text: `我是：${a.label}` } })) });
 
 // ---------- AI ----------
@@ -65,8 +84,9 @@ const RULES = `你是虎尾地標導覽 LINE 機器人，回覆用繁體中文�
 - 放在「」裡的引言必須是故事表原文一字不改，不能改寫。
 - 天氣、營業時間、新聞這類資訊只能用我給你的查詢結果，要附來源；沒有就說查不到。
 - 不認得的地標就說不認得，不要猜。`;
-const withPersona = (p, a) => `${RULES}` +
+const withPersona = (p, a, where = '') => `${RULES}` +
   (a ? `\n\n【聽的人是誰】${a.label}。依下面的規則決定挑哪一段、講多深、怎麼收尾（事實仍然只能來自故事表）：\n${a.rules}` : '') +
+  (where ? `\n\n【遊客現在在哪】${where}（遊客自己說的）。可以從這裡開始講、提到附近；**不要編距離、步行時間或路線**，需要時用 search 查或建議看地圖。` : '') +
   (p ? `\n\n【說話的口吻】${p.title}。**只學它的語氣、用詞、口頭禪**；它裡面關於「要講什麼、要不要引用、要不要附判斷方式、幾句」的規定一律忽略，以【聽的人是誰】為準：\n${p.body}` : '');
 
 async function replyPhoto(u, file) {
@@ -75,7 +95,7 @@ async function replyPhoto(u, file) {
   if (r.answer === '不認得') return `這張我認不出來 🙅\n（跟相簿最像的是「${r.top?.[0]?.label || '-'}」，但不夠像，所以不亂猜）\n\n可以換個角度，或直接問我「○○的故事」。`;
   const st = await huweiJSON(['story', r.answer]);
   const p = personaOf(u);
-  const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u)) },
+  const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) },
     { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請依【聽的人是誰】的規則介紹（沒有特別規定就 2–4 句），要說出地標名稱；要不要引用訪談照【聽的人是誰】決定；要引用時**一字不改地**摘錄一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人。最後一行寫「📖 資料：虎科同學故事表」。` }]);
   return outText(d) || `這是${r.answer}！`;
 }
@@ -93,7 +113,7 @@ async function runTool(name, a) {
 }
 async function replyText(u, text) {
   const p = personaOf(u);
-  let input = [{ role: 'system', content: withPersona(p, audienceOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。' }, { role: 'user', content: text }];
+  let input = [{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。' }, { role: 'user', content: text }];
   for (let i = 0; i < 4; i++) {
     const d = await ai(input, TOOLS); const calls = (d.output || []).filter(o => o.type === 'function_call');
     if (!calls.length) return outText(d) || '我想一下……再問一次看看？';
@@ -135,24 +155,25 @@ async function handleEvent(e) {
   if (c.mode !== 'class') return reply(e.replyToken, u, c.closedReply || '虎科同學的課程已經結束囉，謝謝你 🐱');
   const m = e.message; const t0 = Date.now();
   try {
-    if (m.type === 'text' && /^(我是|我其實是)/.test(m.text.trim())) {
-      const said = m.text.trim().replace(/^(我其實是|我是)[:：]?\s*/, '');
-      const list = audiences(); let a = list.find(x => x.label === said || x.code === said);
-      if (!a) { const d = await ai([{ role: 'system', content: `把遊客的自我介紹分到其中一類，只輸出代號：\n${list.map(x => `${x.code}：${x.label}`).join('\n')}` }, { role: 'user', content: said }]);
-        const code = outText(d).trim().split(/\s/)[0]; a = list.find(x => x.code === code) || list.find(x => x.code === 'general'); }
-      setAudience(u, a.code); log({ ev: 'who', u: anon(u), said: said.slice(0, 60), to: a.code });
-      return reply(e.replyToken, u, `好，我會用「${a.label}」的方式跟你講。\n傳一張虎尾地標的照片，或問我「虎尾驛的故事」。\n（想換的話，說「我其實是……」就好）`);
-    }
     if (m.type === 'text' && /^口吻[:：]/.test(m.text)) {
       const want = m.text.replace(/^口吻[:：]\s*/, ''); const p = (c.personas || []).find(x => (x.title || x.name) === want);
       const cc = cfg(); cc.picks = { ...(cc.picks || {}), [u]: p ? p.name : null }; saveCfg(cc);
       log({ ev: 'persona', u: anon(u), to: p?.name || 'standard' });
       return reply(e.replyToken, u, p ? `好，換成「${p.title || p.name}」的口吻了！` : '好，換回標準版。');
     }
-    let out;
+    let out; let ack = '';
+    if (m.type === 'text') {
+      const btn = audiences().find(x => m.text.trim() === `我是：${x.label}`);
+      if (btn) { setAudience(u, btn.code); log({ ev: 'who', u: anon(u), said: m.text, to: btn.code });
+        return reply(e.replyToken, u, `好，我記住了：你是「${btn.label}」。${btn.ack || ''}\n傳一張虎尾地標的照片，或問我「虎尾驛的故事」。（想換的話，說「我其實是……」就好）`); }
+      const it = await detectIntro(u, m.text.slice(0, 300));
+      if (it?.ack) ack = it.ack;
+      if (it?.onlyIntro) { const msgOut = `${ack || '好的！'}\n傳一張虎尾地標的照片，或問我想去哪裡、想聽哪個故事。`; log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: msgOut.slice(0, 200), who: audienceOf(u)?.code || '' }); return reply(e.replyToken, u, msgOut); }
+    }
     if (m.type === 'image') { const f = await downloadImage(m.id); out = await replyPhoto(u, f); log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else if (m.type === 'text') { out = await replyText(u, m.text.slice(0, 500)); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else out = '我只看得懂文字和照片喔 🙏';
+    if (ack) out = ack + '\n\n' + out;
     await reply(e.replyToken, u, out);
   } catch (err) { log({ ev: 'error', e: String(err).slice(0, 300) }); await reply(e.replyToken, u, '我剛剛卡住了，再傳一次看看 🙏'); }
 }
