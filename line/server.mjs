@@ -67,7 +67,7 @@ const RULES = `你是虎尾地標導覽 LINE 機器人，回覆用繁體中文�
 - 不認得的地標就說不認得，不要猜。`;
 const withPersona = (p, a) => `${RULES}` +
   (a ? `\n\n【聽的人是誰】${a.label}。依下面的規則決定挑哪一段、講多深、怎麼收尾（事實仍然只能來自故事表）：\n${a.rules}` : '') +
-  (p ? `\n\n【說話的口吻】${p.title}。只學它的說話方式，事實規則以上面為準：\n${p.body}` : '');
+  (p ? `\n\n【說話的口吻】${p.title}。**只學它的語氣、用詞、口頭禪**；它裡面關於「要講什麼、要不要引用、要不要附判斷方式、幾句」的規定一律忽略，以【聽的人是誰】為準：\n${p.body}` : '');
 
 async function replyPhoto(u, file) {
   const r = await huweiJSON(['ask', file]);
@@ -76,7 +76,7 @@ async function replyPhoto(u, file) {
   const st = await huweiJSON(['story', r.answer]);
   const p = personaOf(u);
   const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u)) },
-    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請依【聽的人是誰】的規則介紹（沒有特別規定就 2–4 句），要說出地標名稱；有訪談就**一字不改地**摘錄訪談內容裡的一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人；找不到適合的句子就不要引用。最後一行寫「📖 資料：虎科同學故事表」。` }]);
+    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請依【聽的人是誰】的規則介紹（沒有特別規定就 2–4 句），要說出地標名稱；要不要引用訪談照【聽的人是誰】決定；要引用時**一字不改地**摘錄一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人。最後一行寫「📖 資料：虎科同學故事表」。` }]);
   return outText(d) || `這是${r.answer}！`;
 }
 
