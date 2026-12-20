@@ -68,6 +68,22 @@ ssh gcp          # 或 ssh yillkid@cms-server
 | 09:45 | 老師 | **現場** `sudo huwei-line passwd` 換掉密語，請學生再試一次 → 看到「通行證已過期」 |
 | 18:00 | 自動排程 | `huwei-line off`＋`owner-on`，webhook 切回家庭 BOT |
 
+## LINE 上也能維護（跟站台同一組密語）
+
+在 LINE 傳「**進入後台：密語**」，30 分鐘內可以用說的：
+
+| 在 LINE 說 | 做什麼 |
+|---|---|
+| 「幫我在○○的導覽員補充加上……」「把○○的簡介改成……」 | 改故事表（4 個欄位都能改），先給你看、說好才寫 |
+| 傳一張照片，再說「加進○○」 | 把照片加進相簿 |
+| 「幫我建一個 skill，叫○○：……」「改一下 huwei-cat」 | 建立／修改 skill，名字自動用英文 |
+| 「把它上架」「下架導覽貓」 | 上架／下架 LINE 口吻按鈕 |
+| 「LINE 現在怎樣」「大家問了什麼」 | 狀態、紀錄 |
+| 「離開後台」 | 結束 |
+
+- 對不同遊客怎麼講（`audiences.md`）放在站台 `skills/huwei/audiences.md`，**站台和 LINE 讀同一份**。
+- 換密語（`sudo huwei-line passwd`）後，站台和 LINE 的通行證同時失效。
+
 ## 學生在站台上用的後台指令
 
 學生在 4-learn 站台用說的，AI 會呼叫 huwei：
