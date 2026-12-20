@@ -13,14 +13,14 @@
 
 | 時間 | 指令 | 看排程 | 取消 |
 |---|---|---|---|
-| 12/21 07:45 | `huwei-line on` | `sudo atq` | `sudo atrm <編號>` |
-| 12/21 10:30 | `huwei-line off` | 同上 | 同上 |
+| 12/21 07:45 | `huwei-line on` ＋ `owner-off` | `sudo atq` | `sudo atrm <編號>` |
+| 12/21 10:30 | `huwei-line off` ＋ `owner-on` | 同上 | 同上 |
 
 執行結果寫在 `/srv/huwei-line/state/schedule.log`。
 
 ## 已經設定好
 
-- 你的 LINE userId 已設為 owner：**上課時你自己傳給 AI 貓咪的訊息，照樣轉給家庭 BOT**。
+- 你的 LINE userId 已設為 owner。**07:45–10:30 會自動暫停**，讓你能用自己的帳號在第 6 頁示範；這段時間你傳給 AI 貓咪的訊息會由虎科同學回，推播照常。10:30 自動恢復。
 - 模式目前是 `closed`；密語**還沒設**，請上課前一晚 `sudo huwei-line passwd`。
 
 ## 架構一句話
@@ -52,6 +52,8 @@ ssh gcp          # 或 ssh yillkid@cms-server
 | `sudo huwei-line persona huwei-uncle` | 設預設口吻（遊客沒按按鈕時用這個） |
 | `sudo huwei-line persona off` | 預設口吻改回標準版 |
 | `sudo huwei-line owner <你的 userId>` | 你自己傳的訊息照樣轉給家庭 BOT |
+| `sudo huwei-line owner-off` | 暫停轉送：你的訊息也走虎科同學（上課示範用） |
+| `sudo huwei-line owner-on` | 恢復轉送：你的訊息回到家庭 BOT |
 | `sudo huwei-line log 20` | 看最近 20 筆 LINE 紀錄（遊客已匿名） |
 
 ## 上課當天流程（12/21）
@@ -61,7 +63,8 @@ ssh gcp          # 或 ssh yillkid@cms-server
 | 前一晚 | 老師 | `sudo huwei-line passwd` 設今天的密語 |
 | 07:45 | 自動排程 | `huwei-line on`（也可以手動） |
 | 07:50 | 老師 | 用手機傳一張照片給 AI 貓咪，確認有回 |
-| 09:02 | 老師 | 公布密語給學生（第三部：後台模式） |
+| 約 08:19 | 老師 | 第 6 頁：用自己的 LINE 示範「遊客先自我介紹」（備忘稿有步驟和照片連結） |
+| 第三部 | 老師 | 公布密語給學生（後台模式） |
 | 09:45 | 老師 | **現場** `sudo huwei-line passwd` 換掉密語，請學生再試一次 → 看到「通行證已過期」 |
 | 10:30 | 自動排程 | `huwei-line off`，webhook 切回家庭 BOT |
 
