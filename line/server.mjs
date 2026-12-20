@@ -42,6 +42,17 @@ function persona(name) {
 const personaOf = (u) => { const c = cfg(); const pick = (c.picks || {})[u]; const list = c.personas || [];
   return persona(list.find(p => p.name === pick)?.name || c.defaultPersona || null); };
 
+// ---------- 遊客是誰（對象）：老師共用的 audiences.md ----------
+const AUD_F = process.env.AUDIENCES_FILE || '/app/audiences.md';
+function audiences() {
+  if (!existsSync(AUD_F)) return [];
+  return readFileSync(AUD_F, 'utf8').split(/^## /m).slice(1).map(b => { const [h, ...r] = b.split('\n'); const [code, label] = h.split('｜').map(x => x.trim());
+    return { code, label: label || code, rules: r.join('\n').trim() }; }).filter(a => a.code);
+}
+const audienceOf = (u) => { const c = cfg(); const code = (c.who || {})[u] || 'general'; return audiences().find(a => a.code === code) || audiences().find(a => a.code === 'general') || null; };
+const setAudience = (u, code) => { const c = cfg(); c.who = { ...(c.who || {}), [u]: code }; saveCfg(c); };
+const askWho = () => ({ items: audiences().filter(a => a.code !== 'general').slice(0, 12).map(a => ({ type: 'action', action: { type: 'message', label: a.label.slice(0, 20), text: `我是：${a.label}` } })) });
+
 // ---------- AI ----------
 async function ai(input, tools) {
   const body = { model: MODEL, input, ...(tools ? { tools } : {}) };
@@ -54,7 +65,9 @@ const RULES = `你是虎尾地標導覽 LINE 機器人，回覆用繁體中文�
 - 放在「」裡的引言必須是故事表原文一字不改，不能改寫。
 - 天氣、營業時間、新聞這類資訊只能用我給你的查詢結果，要附來源；沒有就說查不到。
 - 不認得的地標就說不認得，不要猜。`;
-const withPersona = (p) => p ? `${RULES}\n\n以下是這次要用的口吻（${p.title}），只學它的說話方式，事實規則以上面為準：\n${p.body}` : RULES;
+const withPersona = (p, a) => `${RULES}` +
+  (a ? `\n\n【聽的人是誰】${a.label}。依下面的規則決定挑哪一段、講多深、怎麼收尾（事實仍然只能來自故事表）：\n${a.rules}` : '') +
+  (p ? `\n\n【說話的口吻】${p.title}。只學它的說話方式，事實規則以上面為準：\n${p.body}` : '');
 
 async function replyPhoto(u, file) {
   const r = await huweiJSON(['ask', file]);
@@ -62,8 +75,8 @@ async function replyPhoto(u, file) {
   if (r.answer === '不認得') return `這張我認不出來 🙅\n（跟相簿最像的是「${r.top?.[0]?.label || '-'}」，但不夠像，所以不亂猜）\n\n可以換個角度，或直接問我「○○的故事」。`;
   const st = await huweiJSON(['story', r.answer]);
   const p = personaOf(u);
-  const d = await ai([{ role: 'system', content: withPersona(p) },
-    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請用 2–4 句介紹，第一句說出地標名稱；有訪談就**一字不改地**摘錄訪談內容裡的一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人；找不到適合的句子就不要引用。最後一行寫「📖 資料：虎科同學故事表」。` }]);
+  const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u)) },
+    { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請依【聽的人是誰】的規則介紹（沒有特別規定就 2–4 句），要說出地標名稱；有訪談就**一字不改地**摘錄訪談內容裡的一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人；找不到適合的句子就不要引用。最後一行寫「📖 資料：虎科同學故事表」。` }]);
   return outText(d) || `這是${r.answer}！`;
 }
 
@@ -80,7 +93,7 @@ async function runTool(name, a) {
 }
 async function replyText(u, text) {
   const p = personaOf(u);
-  let input = [{ role: 'system', content: withPersona(p) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。' }, { role: 'user', content: text }];
+  let input = [{ role: 'system', content: withPersona(p, audienceOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。' }, { role: 'user', content: text }];
   for (let i = 0; i < 4; i++) {
     const d = await ai(input, TOOLS); const calls = (d.output || []).filter(o => o.type === 'function_call');
     if (!calls.length) return outText(d) || '我想一下……再問一次看看？';
@@ -101,6 +114,7 @@ const personaQuick = () => { const list = (cfg().personas || []).slice(0, 12); i
   return { items: [...list.map(p => ({ type: 'action', action: { type: 'message', label: (p.title || p.name).slice(0, 20), text: `口吻：${p.title || p.name}` } })),
     { type: 'action', action: { type: 'message', label: '標準版', text: '口吻：標準版' } }].slice(0, 13) }; };
 const msg = (text) => { const q = personaQuick(); return { type: 'text', text: text.slice(0, 4900), ...(q ? { quickReply: q } : {}) }; };
+async function replyMsg(token, u, message) { if (!(await line('message/reply', { replyToken: token, messages: [message] }))) await line('message/push', { to: u, messages: [message] }); }
 async function reply(token, u, text) { if (!(await line('message/reply', { replyToken: token, messages: [msg(text)] }))) await line('message/push', { to: u, messages: [msg(text)] }); }
 async function downloadImage(id) {
   if (String(id).startsWith('local:') && process.env.HUWEI_LINE_TEST === '1') return join(STATE, 'test', String(id).slice(6).replace(/[^\w.-]/g, ''));   // 只給測試用
@@ -113,11 +127,22 @@ async function forward(raw, sig) {   // 老師本人 → 原封不動轉給家�
 }
 async function handleEvent(e) {
   const u = e.source?.userId || ''; const c = cfg();
-  if (e.type === 'follow') return reply(e.replyToken, u, c.mode === 'class' ? '🐱 歡迎！今天這隻是「虎科同學」導覽 BOT。\n傳一張虎尾地標的照片，或問我「虎尾驛的故事」「明天會下雨嗎」。\n下面的按鈕可以換說話的口吻。' : (c.closedReply || '虎科同學的課程已經結束囉，謝謝你 🐱'));
+  if (e.type === 'follow') {
+    if (c.mode !== 'class') return reply(e.replyToken, u, c.closedReply || '虎科同學的課程已經結束囉，謝謝你 🐱');
+    return replyMsg(e.replyToken, u, { type: 'text', text: '歡迎來到虎尾！我是虎科同學導覽 BOT。\n先告訴我：你是哪一種遊客？我會照你的需要來講。\n（按下面的按鈕，或直接打「我是……」）', quickReply: askWho() });
+  }
   if (e.type !== 'message') return;
   if (c.mode !== 'class') return reply(e.replyToken, u, c.closedReply || '虎科同學的課程已經結束囉，謝謝你 🐱');
   const m = e.message; const t0 = Date.now();
   try {
+    if (m.type === 'text' && /^(我是|我其實是)/.test(m.text.trim())) {
+      const said = m.text.trim().replace(/^(我其實是|我是)[:：]?\s*/, '');
+      const list = audiences(); let a = list.find(x => x.label === said || x.code === said);
+      if (!a) { const d = await ai([{ role: 'system', content: `把遊客的自我介紹分到其中一類，只輸出代號：\n${list.map(x => `${x.code}：${x.label}`).join('\n')}` }, { role: 'user', content: said }]);
+        const code = outText(d).trim().split(/\s/)[0]; a = list.find(x => x.code === code) || list.find(x => x.code === 'general'); }
+      setAudience(u, a.code); log({ ev: 'who', u: anon(u), said: said.slice(0, 60), to: a.code });
+      return reply(e.replyToken, u, `好，我會用「${a.label}」的方式跟你講。\n傳一張虎尾地標的照片，或問我「虎尾驛的故事」。\n（想換的話，說「我其實是……」就好）`);
+    }
     if (m.type === 'text' && /^口吻[:：]/.test(m.text)) {
       const want = m.text.replace(/^口吻[:：]\s*/, ''); const p = (c.personas || []).find(x => (x.title || x.name) === want);
       const cc = cfg(); cc.picks = { ...(cc.picks || {}), [u]: p ? p.name : null }; saveCfg(cc);
@@ -125,8 +150,8 @@ async function handleEvent(e) {
       return reply(e.replyToken, u, p ? `好，換成「${p.title || p.name}」的口吻了！` : '好，換回標準版。');
     }
     let out;
-    if (m.type === 'image') { const f = await downloadImage(m.id); out = await replyPhoto(u, f); log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '' }); }
-    else if (m.type === 'text') { out = await replyText(u, m.text.slice(0, 500)); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '' }); }
+    if (m.type === 'image') { const f = await downloadImage(m.id); out = await replyPhoto(u, f); log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
+    else if (m.type === 'text') { out = await replyText(u, m.text.slice(0, 500)); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else out = '我只看得懂文字和照片喔 🙏';
     await reply(e.replyToken, u, out);
   } catch (err) { log({ ev: 'error', e: String(err).slice(0, 300) }); await reply(e.replyToken, u, '我剛剛卡住了，再傳一次看看 🙏'); }
