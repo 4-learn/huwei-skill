@@ -52,6 +52,12 @@ function audiences() {
 }
 const audienceOf = (u) => { const c = cfg(); const code = (c.who || {})[u] || 'general'; return audiences().find(a => a.code === code) || audiences().find(a => a.code === 'general') || null; };
 const setAudience = (u, code) => { const c = cfg(); c.who = { ...(c.who || {}), [u]: code }; saveCfg(c); };
+// ---------- 最近 10 輪對話（每個遊客各自一份，只存在這台機器） ----------
+const TURNS = 10; const HIST_D = join(STATE, 'history'); mkdirSync(HIST_D, { recursive: true });
+const histF = (u) => join(HIST_D, anon(u) + '.json');
+const history = (u) => { try { return JSON.parse(readFileSync(histF(u), 'utf8')); } catch { return []; } };
+const remember = (u, q, a) => { const h = [...history(u), { q: String(q).slice(0, 300), a: String(a).slice(0, 600) }].slice(-TURNS); writeFileSync(histF(u), JSON.stringify(h)); };
+const histMsgs = (u) => history(u).flatMap(x => [{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
 const whereOf = (u) => (cfg().where || {})[u] || '';
 // 遊客隨口說出身分或位置（不限「我是…」開頭）→ 記下來；同時符合多種時，audiences.md 排越上面越優先
 async function detectIntro(u, text) {
@@ -98,7 +104,7 @@ async function replyPhoto(u, file) {
   if (r.answer === '不認得') return `這張我認不出來 🙅\n（跟相簿最像的是「${r.top?.[0]?.label || '-'}」，但不夠像，所以不亂猜）\n\n可以換個角度，或直接問我「○○的故事」。`;
   const st = await huweiJSON(['story', r.answer]);
   const p = personaOf(u);
-  const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) },
+  const d = await ai([{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) }, ...histMsgs(u).slice(-4),
     { role: 'user', content: `遊客傳了一張照片，系統認出是「${r.answer}」（${r.bySign ? '看招牌認出' : '相簿以圖搜圖 + AI 確認'}）。\n故事表：${st.ok ? JSON.stringify(st.story) : '（故事表沒有這個地標）'}\n請依【聽的人是誰】的規則介紹（沒有特別規定就 2–4 句），要說出地標名稱；要不要引用訪談照【聽的人是誰】決定；要引用時**一字不改地**摘錄一句（只能刪減，不能改寫或合併），放在「」裡並寫出與談人。最後一行寫「📖 資料：虎科同學故事表」。` }]);
   return outText(d) || `這是${r.answer}！`;
 }
@@ -116,7 +122,7 @@ async function runTool(name, a) {
 }
 async function replyText(u, text) {
   const p = personaOf(u);
-  let input = [{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。' }, { role: 'user', content: text }];
+  let input = [{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。\n- 遊客說「那個」「先聽故事」「再多講一點」這類接續的話時，**照前面的對話判斷在講哪個地標**。' }, ...histMsgs(u), { role: 'user', content: text }];
   for (let i = 0; i < 4; i++) {
     const d = await ai(input, TOOLS); const calls = (d.output || []).filter(o => o.type === 'function_call');
     if (!calls.length) return outText(d) || '我想一下……再問一次看看？';
@@ -171,12 +177,13 @@ async function handleEvent(e) {
         return reply(e.replyToken, u, `好，我記住了：你是「${btn.label}」。${btn.ack || ''}\n傳一張虎尾地標的照片，或問我「虎尾驛的故事」。（想換的話，說「我其實是……」就好）`); }
       const it = await detectIntro(u, m.text.slice(0, 300));
       if (it?.ack) ack = it.ack;
-      if (it?.onlyIntro) { const msgOut = `${ack || '好的！'}\n傳一張虎尾地標的照片，或問我想去哪裡、想聽哪個故事。`; log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: msgOut.slice(0, 200), who: audienceOf(u)?.code || '' }); return reply(e.replyToken, u, msgOut); }
+      if (it?.onlyIntro) { const msgOut = `${ack || '好的！'}\n傳一張虎尾地標的照片，或問我想去哪裡、想聽哪個故事。`; remember(u, m.text, msgOut); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: msgOut.slice(0, 200), who: audienceOf(u)?.code || '' }); return reply(e.replyToken, u, msgOut); }
     }
     if (m.type === 'image') { const f = await downloadImage(m.id); out = await replyPhoto(u, f); log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else if (m.type === 'text') { out = await replyText(u, m.text.slice(0, 500)); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else out = '我只看得懂文字和照片喔 🙏';
     if (ack) out = ack + '\n\n' + out;
+    remember(u, m.type === 'image' ? '（傳了一張照片）' : m.text, out);
     await reply(e.replyToken, u, out);
   } catch (err) { log({ ev: 'error', e: String(err).slice(0, 300) }); await reply(e.replyToken, u, '我剛剛卡住了，再傳一次看看 🙏'); }
 }
