@@ -59,7 +59,9 @@ async function detectIntro(u, text) {
   const list = audiences().filter(a => a.code !== 'general');
   const d = await ai([{ role: 'system', content: `判斷遊客這句話有沒有說出「自己是哪一種遊客」或「自己現在在哪裡」。**符合幾種就全部列出**（例：「我爸是糖廠員工，今天帶小孩來」→ ["kids","family"]；只要提到帶小孩、小朋友、兒子女兒就一定有 kids）。\n種類代號：\n${list.map(a => `${a.code}：${a.label}`).join('\n')}\n只輸出 JSON：{"who":["代號",...],"where":"遊客自己說的位置，沒有就空字串","only_intro":這句話是否只是在自我介紹、沒有其他問題(true/false)}` }, { role: 'user', content: text }]);
   let j = {}; try { j = JSON.parse(outText(d).replace(/^```json|```$/g, '').trim()); } catch { return null; }
-  const hits = list.filter(a => (j.who || []).includes(a.code));   // 依 audiences.md 的順序 = 優先序
+  const codes = new Set(j.who || []);
+  if (/帶(著)?(小孩|孩子|小朋友|兒子|女兒|小孫)|小朋友|我的?(小孩|孩子|兒子|女兒)/.test(text)) codes.add('kids');   // 關鍵字直接判，不靠 AI 猜
+  const hits = list.filter(a => codes.has(a.code));   // 依 audiences.md 的順序 = 優先序
   const a = hits[0] || null; const where = String(j.where || '').slice(0, 40);
   const c = cfg(); const prevWho = (c.who || {})[u], prevWhere = (c.where || {})[u] || '';
   const changed = (a && a.code !== prevWho) || (where && where !== prevWhere);
