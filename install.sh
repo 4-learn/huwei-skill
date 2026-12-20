@@ -5,7 +5,7 @@ SRC="$(cd "$(dirname "$0")" && pwd)/huwei"
 DST="${DSH_HOME:?DSH_HOME 未設定}/skills/huwei"
 mkdir -p "$DST"
 # 程式與說明書每次覆蓋；相簿裡同學加的照片（u-*）保留
-cp "$SRC/SKILL.md" "$SRC/huwei.mjs" "$SRC/package.json" "$DST/"
+cp "$SRC/SKILL.md" "$SRC/huwei.mjs" "$SRC/package.json" "$SRC/audiences.md" "$DST/"
 mkdir -p "$DST/data"
 for d in exam calib; do mkdir -p "$DST/data/$d"; cp -rn "$SRC/data/$d/." "$DST/data/$d/"; done
 # 相簿：瘦身中（有 album-full 備份）就只更新備份，不動上課用的相簿

@@ -24,6 +24,20 @@ const now = () => new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', 
 const log = (o) => appendFileSync(join(STATE, 'line-log.jsonl'), JSON.stringify({ t: Date.now(), ...o }) + '\n');
 const anon = (u) => 'v' + crypto.createHash('sha256').update('huwei:' + u).digest('hex').slice(0, 6);
 
+// ---------- 後台通行證（站台和 LINE 共用：同一組密語，換密語兩邊同時失效） ----------
+const passes = new Map(); let fails = []; const PASS_TTL = 30 * 60e3;
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
+function login(pass, group) {
+  const c = cfg(); fails = fails.filter(t => Date.now() - t < 10 * 60e3);
+  if (fails.length >= 10) return { ok: false, error: '密語錯太多次，鎖住 10 分鐘' };
+  if (!c.passHash || !pass || hashPw(String(pass), c.passSalt) !== c.passHash) { fails.push(Date.now()); return { ok: false, error: '密語不對' }; }
+  const tok = crypto.randomBytes(18).toString('hex'); passes.set(tok, { exp: Date.now() + PASS_TTL, group: String(group || '').slice(0, 20), gen: c.passGen || 0 });
+  log({ ev: 'admin-login', group: group || '' }); return { ok: true, pass: tok, minutes: 30 };
+}
+const passOk = (tok) => { const p = passes.get(tok || ''); return p && p.exp > Date.now() && p.gen === (cfg().passGen || 0) ? p : null; };
+const linePass = new Map();   // LINE userId → 通行證
+const lineAdmin = (u) => passOk(linePass.get(u));
+
 // ---------- huwei.mjs ----------
 function huwei(args, timeout = 90000) {
   return new Promise((res) => execFile('node', [HUWEI, ...args], { timeout, maxBuffer: 4e6, env: { ...process.env, OPENAI_API_KEY: OPENAI, HOME: '/tmp' } },
@@ -43,7 +57,7 @@ const personaOf = (u) => { const c = cfg(); const pick = (c.picks || {})[u]; con
   return persona(list.find(p => p.name === pick)?.name || c.defaultPersona || null); };
 
 // ---------- 遊客是誰（對象）：老師共用的 audiences.md ----------
-const AUD_F = process.env.AUDIENCES_FILE || '/app/audiences.md';
+const AUD_F = process.env.AUDIENCES_FILE || join(SKILLS, 'huwei', 'audiences.md');   // 跟站台共用同一份
 function audiences() {
   if (!existsSync(AUD_F)) return [];
   return readFileSync(AUD_F, 'utf8').split(/^## /m).slice(1).map(b => { const [h, ...r] = b.split('\n'); const [code, label] = h.split('｜').map(x => x.trim());
@@ -114,6 +128,43 @@ const TOOLS = [
   { type: 'function', name: 'weather', description: '雲林縣某鄉鎮的天氣預報（中央氣象署）', parameters: { type: 'object', properties: { town: { type: 'string', description: '例：虎尾鎮' } }, required: ['town'] } },
   { type: 'function', name: 'search', description: '上網查會變動的資訊（營業時間、交通、新聞、油價）', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } },
 ];
+const ADMIN_TOOLS = [
+  { type: 'function', name: 'story_edit', description: '改故事表（簡介、與談人、訪談內容、導覽員補充）。一定要先把改之後的完整文字給遊客看，遊客說好才呼叫。', parameters: { type: 'object', properties: { landmark: { type: 'string' }, field: { type: 'string', enum: ['簡介', '與談人', '訪談內容', '導覽員補充'] }, mode: { type: 'string', enum: ['append', 'replace'] }, text: { type: 'string', description: '要寫入的完整文字（replace 時是整欄新內容）' } }, required: ['landmark', 'field', 'mode', 'text'] } },
+  { type: 'function', name: 'album_add', description: '把遊客最近傳的那張照片加進某個地標的相簿。遊客明確說要加、而且說了地標才呼叫。', parameters: { type: 'object', properties: { landmark: { type: 'string', enum: ['合同廳舍', '糖廠宿舍', '糖廠酒精槽', '虎尾糖廠', '虎尾鐵橋', '虎尾驛', '雲林布袋戲館', '雲林故事館'] } }, required: ['landmark'] } },
+  { type: 'function', name: 'skill_list', description: '列出有哪些 skill（口吻），標出沒生效的', parameters: { type: 'object', properties: {} } },
+  { type: 'function', name: 'skill_show', description: '看某個 skill 的內容', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+  { type: 'function', name: 'skill_save', description: '建立或修改 skill（口吻）。name 用英文小寫和 -（例：huwei-cat）；title 是中文名；description 一句話寫什麼時候用；rules 是完整規則。先給遊客看內容，說好才呼叫。', parameters: { type: 'object', properties: { name: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }, rules: { type: 'string' }, isNew: { type: 'boolean' } }, required: ['name', 'description', 'rules', 'isNew'] } },
+  { type: 'function', name: 'publish', description: '把某個 skill 上架成 LINE 口吻按鈕', parameters: { type: 'object', properties: { name: { type: 'string' }, title: { type: 'string' } }, required: ['name'] } },
+  { type: 'function', name: 'unpublish', description: '把某個口吻從 LINE 下架', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+  { type: 'function', name: 'line_status', description: 'LINE 現在的狀態：上架的口吻、遊客人數', parameters: { type: 'object', properties: {} } },
+  { type: 'function', name: 'line_log', description: '看 LINE 最近遊客問了什麼（匿名）', parameters: { type: 'object', properties: { n: { type: 'number' } } } },
+  { type: 'function', name: 'leave_admin', description: '離開後台', parameters: { type: 'object', properties: {} } },
+];
+const lastPhoto = new Map();   // userId → 最近一張照片的路徑
+async function runAdminTool(u, name, a) {
+  const p = lineAdmin(u); if (!p) return '還沒進後台或通行證過期：請遊客傳「進入後台：密語」。';
+  const g = p.group || 'LINE';
+  if (name === 'story_edit') { const d = await doStoryEdit(g, a); return d.ok ? `已寫入。改之前：${d.before || '（空白）'}\n改之後：${d.after}\n已記在修改紀錄。` : '沒改成功：' + d.error; }
+  if (name === 'album_add') { const f = lastPhoto.get(u); if (!f || !existsSync(f)) return '找不到剛才的照片，請再傳一次照片，然後說「加進○○」。';
+    const o = await huwei(['add', a.landmark, f]); log({ ev: 'album-add', group: g, landmark: a.landmark }); return o.slice(0, 800); }
+  if (name === 'skill_list') return (await huwei(['skills'])).slice(0, 2500);
+  if (name === 'skill_show') return (await huwei(['skill-show', a.name || ''])).slice(0, 3000);
+  if (name === 'skill_save') { const f = join('/tmp', `skill-${crypto.randomBytes(4).toString('hex')}.txt`);
+    writeFileSync(f, `description: ${String(a.description || '').replace(/\n/g, ' ')}\n${a.rules || ''}`);
+    const o = a.isNew ? await huwei(['skill-new', a.name || '', a.title || a.name || '', f]) : await huwei(['skill-edit', a.name || '', f]);
+    log({ ev: 'skill-save', group: g, name: a.name, isNew: !!a.isNew }); return o.slice(0, 2000); }
+  if (name === 'publish') return JSON.stringify(doPublish(g, a.name, a.title));
+  if (name === 'unpublish') return JSON.stringify(doUnpublish(g, a.name));
+  if (name === 'line_status') return JSON.stringify(doStatus());
+  if (name === 'line_log') return JSON.stringify(doLog(a.n || 20)).slice(0, 3000);
+  if (name === 'leave_admin') { linePass.delete(u); return '已離開後台。'; }
+  return 'unknown';
+}
+const ADMIN_RULES = `\n\n【後台模式】這位使用者已用密語進入後台，可以維護 BOT：改故事表、把照片加進相簿、建立或修改 skill、上架／下架口吻、看 LINE 狀態和紀錄。
+- 寫入前一定要先把**改之後的完整內容**給他看，問「這樣可以嗎？」，他說好才呼叫工具。沒說好不准寫。
+- 改故事表：先用 story 讀原文（每一欄分開），改哪一欄就以那一欄原文為準；要改的句子不在故事表裡（是你自己剛才的講法）就照實說，並幫他擬一句完整的句子。
+- 建 skill：name 一定是英文小寫和 -（中文名放 title）；建好提醒可以用 publish 上架成口吻按鈕。
+- 不准把密語寫進任何地方，回覆時也不要重複密語。`;
 async function runTool(name, a) {
   if (name === 'story') { const s = await huweiJSON(['story', a.landmark]); return s.ok ? JSON.stringify(s.story) : '故事表沒有這個地標'; }
   if (name === 'weather') return (await huwei(['weather', a.town || '虎尾鎮'])).slice(0, 2500);
@@ -121,15 +172,16 @@ async function runTool(name, a) {
   return 'unknown tool';
 }
 async function replyText(u, text) {
-  const p = personaOf(u);
-  let input = [{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。\n- 遊客說「那個」「先聽故事」「再多講一點」這類接續的話時，**照前面的對話判斷在講哪個地標**。' }, ...histMsgs(u), { role: 'user', content: text }];
-  for (let i = 0; i < 4; i++) {
-    const d = await ai(input, TOOLS); const calls = (d.output || []).filter(o => o.type === 'function_call');
+  const p = personaOf(u); const adm = !!lineAdmin(u);
+  let input = [{ role: 'system', content: withPersona(p, audienceOf(u), whereOf(u)) + (adm ? ADMIN_RULES : '\n- 使用者想改故事、加照片、建 skill 時，告訴他要先傳「進入後台：密語」。') + '\n- 需要故事、天氣、即時資訊時，一律呼叫工具。跟虎尾導覽無關的請求，客氣地說你只會導覽虎尾。\n- 遊客說「那個」「先聽故事」「再多講一點」這類接續的話時，**照前面的對話判斷在講哪個地標**。' }, ...histMsgs(u), { role: 'user', content: text }];
+  for (let i = 0; i < 6; i++) {
+    const d = await ai(input, adm ? [...TOOLS, ...ADMIN_TOOLS] : TOOLS); const calls = (d.output || []).filter(o => o.type === 'function_call');
     if (!calls.length) return outText(d) || '我想一下……再問一次看看？';
     input = [...input, ...d.output];
     for (const c of calls) { let a = {}; try { a = JSON.parse(c.arguments || '{}'); } catch {}
       log({ ev: 'tool', u: anon(u), tool: c.name, a });
-      input.push({ type: 'function_call_output', call_id: c.call_id, output: await runTool(c.name, a) }); }
+      const isAdm = ADMIN_TOOLS.some(t => t.name === c.name);
+      input.push({ type: 'function_call_output', call_id: c.call_id, output: isAdm ? await runAdminTool(u, c.name, a) : await runTool(c.name, a) }); }
   }
   return '我查得有點亂，換個問法試試？';
 }
@@ -164,6 +216,12 @@ async function handleEvent(e) {
   if (c.mode !== 'class') return reply(e.replyToken, u, c.closedReply || '虎科同學的課程已經結束囉，謝謝你 🐱');
   const m = e.message; const t0 = Date.now();
   try {
+    if (m.type === 'text' && /^\s*進入後台[:：]/.test(m.text)) {
+      const r = login(m.text.replace(/^\s*進入後台[:：]\s*/, '').split(/[，,\s]/)[0], 'LINE');
+      if (r.ok) linePass.set(u, r.pass);
+      log({ ev: 'line-login', u: anon(u), ok: r.ok });
+      return reply(e.replyToken, u, r.ok ? '🔓 已進入後台，30 分鐘內有效。\n可以：改故事表、把照片加進相簿、建立或修改 skill、上架口吻、看 LINE 紀錄。\n說「離開後台」結束。' : '🔒 ' + r.error);
+    }
     if (m.type === 'text' && /^口吻[:：]/.test(m.text)) {
       const want = m.text.replace(/^口吻[:：]\s*/, ''); const p = (c.personas || []).find(x => (x.title || x.name) === want);
       const cc = cfg(); cc.picks = { ...(cc.picks || {}), [u]: p ? p.name : null }; saveCfg(cc);
@@ -179,7 +237,7 @@ async function handleEvent(e) {
       if (it?.ack) ack = it.ack;
       if (it?.onlyIntro) { const msgOut = `${ack || '好的！'}\n傳一張虎尾地標的照片，或問我想去哪裡、想聽哪個故事。`; remember(u, m.text, msgOut); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: msgOut.slice(0, 200), who: audienceOf(u)?.code || '' }); return reply(e.replyToken, u, msgOut); }
     }
-    if (m.type === 'image') { const f = await downloadImage(m.id); out = await replyPhoto(u, f); log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
+    if (m.type === 'image') { const f = await downloadImage(m.id); lastPhoto.set(u, f); out = await replyPhoto(u, f); if (lineAdmin(u)) out += '\n\n（後台：要把這張加進相簿，說「加進○○」）'; log({ ev: 'msg', u: anon(u), kind: 'image', ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else if (m.type === 'text') { out = await replyText(u, m.text.slice(0, 500)); log({ ev: 'msg', u: anon(u), kind: 'text', q: m.text.slice(0, 200), ms: Date.now() - t0, out: out.slice(0, 200), persona: personaOf(u)?.name || '', who: audienceOf(u)?.code || '' }); }
     else out = '我只看得懂文字和照片喔 🙏';
     if (ack) out = ack + '\n\n' + out;
@@ -188,48 +246,37 @@ async function handleEvent(e) {
   } catch (err) { log({ ev: 'error', e: String(err).slice(0, 300) }); await reply(e.replyToken, u, '我剛剛卡住了，再傳一次看看 🙏'); }
 }
 
-// ---------- 後台（密語 → 通行證） ----------
-const passes = new Map(); let fails = []; const PASS_TTL = 30 * 60e3;
-const checkPass = (req) => { const t = (req.headers.authorization || '').replace(/^Bearer /, ''); const p = passes.get(t); if (!p || p.exp < Date.now() || p.gen !== (cfg().passGen || 0)) return null; return p; };
-const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
+// ---------- 後台 HTTP（站台用） ----------
+const checkPass = (req) => passOk((req.headers.authorization || '').replace(/^Bearer /, ''));
+// 後台動作：HTTP（站台）和 LINE 都呼叫這些
+async function doStoryEdit(group, b) {
+  const api = rd(join(SECRETS, 'story_api_url')); if (!api) return { ok: false, error: '老師還沒設定故事表寫入網址' };
+  const field = String(b.field || '導覽員補充'); if (!['簡介', '與談人', '訪談內容', '導覽員補充'].includes(field)) return { ok: false, error: '只能改：簡介、與談人、訪談內容、導覽員補充' };
+  const mode = b.mode === 'replace' ? 'replace' : 'append'; const text = String(b.text || '').slice(0, 3000);
+  if (!text.trim()) return { ok: false, error: '沒有要寫入的文字' };
+  try { const d = await (await fetch(api, { method: 'POST', body: JSON.stringify({ landmark: String(b.landmark || ''), field, mode, text, who: (group || '同學') + '（後台）' }) })).json();
+    log({ ev: 'story-edit', group, landmark: b.landmark, ok: !!d.ok }); return d; } catch (e) { return { ok: false, error: '連不到故事表：' + e.message }; }
+}
+function doPublish(group, name, title) {
+  const c = cfg(); const pr = persona(name);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name || '') || !pr || name === 'huwei') return { ok: false, error: `找不到 skill「${name}」（要用英文名，例：huwei-cat）` };
+  const list = (c.personas || []).filter(x => x.name !== name); if (list.length >= 12) return { ok: false, error: 'LINE 上最多 12 個口吻，請先下架一個' };
+  list.push({ name, title: String(title || pr.title).slice(0, 20), group }); c.personas = list; saveCfg(c); log({ ev: 'publish', name, group }); return { ok: true, personas: list };
+}
+function doUnpublish(group, name) { const c = cfg(); c.personas = (c.personas || []).filter(x => x.name !== name); saveCfg(c); log({ ev: 'unpublish', name, group }); return { ok: true, personas: c.personas }; }
+function doStatus() { const c = cfg(); const L = readLog(); const users = new Set(L.filter(x => x.ev === 'msg').map(x => x.u));
+  return { ok: true, mode: c.mode, personas: c.personas || [], visitors: users.size, messages: L.filter(x => x.ev === 'msg').length }; }
+function doLog(n) { return readLog().filter(x => x.ev === 'msg').slice(-(n || 30)).map(x => ({ time: new Date(x.t).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }), who: x.u, kind: x.kind, q: x.q || '（照片）', a: x.out, persona: x.persona, sec: Math.round(x.ms / 100) / 10 })); }
+
 async function admin(req, url, body) {
   const c = cfg();
-  if (url.pathname === '/admin/login') {
-    fails = fails.filter(t => Date.now() - t < 10 * 60e3);
-    if (fails.length >= 10) return [429, { ok: false, error: '密語錯太多次，鎖住 10 分鐘' }];
-    if (!c.passHash || !body.pass || hashPw(String(body.pass), c.passSalt) !== c.passHash) { fails.push(Date.now()); return [401, { ok: false, error: '密語不對' }]; }
-    const tok = crypto.randomBytes(18).toString('hex'); passes.set(tok, { exp: Date.now() + PASS_TTL, group: String(body.group || '').slice(0, 20), gen: c.passGen || 0 });
-    log({ ev: 'admin-login', group: body.group || '' }); return [200, { ok: true, pass: tok, minutes: 30 }];
-  }
+  if (url.pathname === '/admin/login') { const r = login(body.pass, body.group); return [r.ok ? 200 : (/鎖住/.test(r.error) ? 429 : 401), r]; }
   const p = checkPass(req); if (!p) return [401, { ok: false, error: '沒有通行證或已過期，請重新用密語登入' }];
-  if (url.pathname === '/admin/status') {
-    const L = readLog(); const users = new Set(L.filter(x => x.ev === 'msg').map(x => x.u));
-    return [200, { ok: true, mode: c.mode, personas: c.personas || [], defaultPersona: c.defaultPersona || null, visitors: users.size, messages: L.filter(x => x.ev === 'msg').length, minutesLeft: Math.round((p.exp - Date.now()) / 60e3) }];
-  }
-  if (url.pathname === '/admin/publish') {
-    const name = String(body.name || ''); const pr = persona(name);
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || !pr || name === 'huwei') return [400, { ok: false, error: `站台上找不到 skill「${name}」（要用英文名，例：huwei-cat）` }];
-    const list = (c.personas || []).filter(x => x.name !== name); if (list.length >= 12) return [400, { ok: false, error: 'LINE 上最多 12 個口吻，請先下架一個' }];
-    list.push({ name, title: String(body.title || pr.title).slice(0, 20), group: p.group }); c.personas = list; saveCfg(c);
-    log({ ev: 'publish', name, group: p.group }); return [200, { ok: true, personas: list }];
-  }
-  if (url.pathname === '/admin/unpublish') {
-    const name = String(body.name || ''); c.personas = (c.personas || []).filter(x => x.name !== name); saveCfg(c);
-    log({ ev: 'unpublish', name, group: p.group }); return [200, { ok: true, personas: c.personas }];
-  }
-  if (url.pathname === '/admin/story-edit') {   // 改故事表：有通行證就能改 4 個故事欄位，經 Apps Script 寫入，記下是哪一組
-    const api = rd(join(SECRETS, 'story_api_url')); if (!api) return [500, { ok: false, error: '老師還沒設定故事表寫入網址' }];
-    const field = String(body.field || '導覽員補充'); if (!['簡介', '與談人', '訪談內容', '導覽員補充'].includes(field)) return [400, { ok: false, error: '只能改：簡介、與談人、訪談內容、導覽員補充' }];
-    const mode = body.mode === 'replace' ? 'replace' : 'append'; const text = String(body.text || '').slice(0, 3000);
-    if (!text.trim()) return [400, { ok: false, error: '沒有要寫入的文字' }];
-    try { const r = await fetch(api, { method: 'POST', body: JSON.stringify({ landmark: String(body.landmark || ''), field, mode, text, who: (p.group || '同學') + '（後台）' }) }); const d = await r.json();
-      log({ ev: 'story-edit', group: p.group, landmark: body.landmark, ok: !!d.ok }); return [d.ok ? 200 : 400, d]; }
-    catch (e) { return [502, { ok: false, error: '連不到故事表：' + e.message }]; }
-  }
-  if (url.pathname === '/admin/log') {
-    const L = readLog().filter(x => x.ev === 'msg').slice(-(+body.n || 30));
-    return [200, { ok: true, items: L.map(x => ({ time: new Date(x.t).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false }), who: x.u, kind: x.kind, q: x.q || '（照片）', a: x.out, persona: x.persona, sec: Math.round(x.ms / 100) / 10 })) }];
-  }
+  if (url.pathname === '/admin/status') return [200, { ...doStatus(), defaultPersona: c.defaultPersona || null, minutesLeft: Math.round((p.exp - Date.now()) / 60e3) }];
+  if (url.pathname === '/admin/publish') { const r = doPublish(p.group, String(body.name || ''), body.title); return [r.ok ? 200 : 400, r]; }
+  if (url.pathname === '/admin/unpublish') return [200, doUnpublish(p.group, String(body.name || ''))];
+  if (url.pathname === '/admin/story-edit') { const r = await doStoryEdit(p.group, body); return [r.ok ? 200 : 400, r]; }
+  if (url.pathname === '/admin/log') return [200, { ok: true, items: doLog(+body.n || 30) }];
   return [404, { ok: false }];
 }
 const readLog = () => existsSync(join(STATE, 'line-log.jsonl')) ? readFileSync(join(STATE, 'line-log.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }) : [];

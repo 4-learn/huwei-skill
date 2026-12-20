@@ -332,6 +332,10 @@ else if (cmd === 'search') {
   console.log(`查詢時間：${now}（台灣）｜搜尋 ${searched} 次`);
 }
 
+else if (cmd === 'audiences') {   // 對不同遊客怎麼講（站台和 LINE 共用同一份）
+  const f = join(HERE, 'audiences.md'); if (!existsSync(f)) die('找不到 audiences.md');
+  console.log(readFileSync(f, 'utf8').split('\n').filter(l => !l.startsWith('#') || l.startsWith('## ')).join('\n').trim());
+}
 else if (cmd === 'index') { const idx = await albumIndex(); console.log(`✅ 相簿索引完成：${idx.length} 張`); }
 
 // ---------- 同學自己的 skill ----------
@@ -460,6 +464,7 @@ else {
   node huwei.mjs skills                 列出課程 skill（標出沒生效的）
   node huwei.mjs skill-new <英文名> <中文名> <內容檔> / skill-edit <英文名> <內容檔> / skill-show <英文名>
   node huwei.mjs line-login <密語> [組別] / line-status / line-publish <英文名> <中文名> / line-unpublish <英文名> / line-log [n] / line-logout
+  node huwei.mjs audiences             對不同遊客怎麼講（站台和 LINE 共用）
   node huwei.mjs slim [N] / restore     （老師）相簿瘦身 / 還原
 地標：${labels().join('、')}`);
 }
