@@ -79,9 +79,11 @@ ssh gcp          # 或 ssh yillkid@cms-server
 | 「下架導覽貓」 | `line-unpublish huwei-cat` |
 | 「LINE 現在怎樣？」 | `line-status` |
 | 「LINE 上大家問了什麼？」 | `line-log 20` |
+| 「幫我在○○的導覽員補充加上……」 | `story-edit ○○ 導覽員補充 append ……`（只開放這一欄，記組別） |
 | 「離開後台」 | `line-logout` |
 
 - 密語**只存在 cms-server**（雜湊過），站台上找不到。
+- **改故事表也要密語**：寫入網址只放在 cms-server（`/srv/huwei-line/secrets/story_api_url`），站台上已移除。故事表本身是「任何人可檢視、只有老師能編輯」。
 - 錯 10 次會鎖 10 分鐘。
 - 學生**不能**開關 LINE、不能換密語。
 
