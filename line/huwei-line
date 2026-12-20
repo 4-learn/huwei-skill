@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 老師用：虎科同學 LINE BOT 開關、口吻、密語
-# 用法：huwei-line status | on | off | mode class|closed | persona list|<英文名>|off | passwd | owner <userId> | log [n]
+# 用法：huwei-line status | on | off | mode class|closed | persona list|<英文名>|off | passwd | owner <userId> | owner-off | owner-on | log [n]
 set -e
 BASE=/srv/huwei-line; STATE=$BASE/state; CFG=$STATE/config.json; TOKEN=$(sudo cat $BASE/secrets/line.token)
 CLASS_URL="https://nfu-webhook.4impact.cc/line"; HOME_URL="https://swarm.4impact.cc/webhook/line/yillkid"
@@ -39,6 +39,8 @@ PY
     sudo chown 1005:1006 "$CFG"
     ;;
   owner) cfg set owner "\"$2\""; cfg set passthrough "\"$HOME_URL\""; echo "老師 userId 設定好：你的訊息會轉給家庭 BOT" ;;
+  owner-off) sudo python3 -c "import json;f='$CFG';c=json.load(open(f));o=c.pop('owner',None);c['ownerPaused']=o or c.get('ownerPaused');json.dump(c,open(f,'w'),ensure_ascii=False,indent=2)"; sudo chown 1005:1006 "$CFG"; echo "→ 老師的訊息暫時也走虎科同學（可以示範）" ;;
+  owner-on) sudo python3 -c "import json;f='$CFG';c=json.load(open(f));o=c.pop('ownerPaused',None);c['owner']=o or c.get('owner');json.dump(c,open(f,'w'),ensure_ascii=False,indent=2)"; sudo chown 1005:1006 "$CFG"; echo "→ 老師的訊息恢復轉給家庭 BOT" ;;
   log) sudo tail -n "${2:-20}" $STATE/line-log.jsonl ;;
   *) sed -n 2,3p "$0" ;;
 esac
