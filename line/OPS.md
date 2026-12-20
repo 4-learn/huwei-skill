@@ -14,13 +14,13 @@
 | 時間 | 指令 | 看排程 | 取消 |
 |---|---|---|---|
 | 12/21 07:45 | `huwei-line on` ＋ `owner-off` | `sudo atq` | `sudo atrm <編號>` |
-| 12/21 10:30 | `huwei-line off` ＋ `owner-on` | 同上 | 同上 |
+| **12/21 18:00** | `huwei-line off` ＋ `owner-on` | 同上 | 同上 |
 
 執行結果寫在 `/srv/huwei-line/state/schedule.log`。
 
 ## 已經設定好
 
-- 你的 LINE userId 已設為 owner。**07:45–10:30 會自動暫停**，讓你能用自己的帳號在第 6 頁示範；這段時間你傳給 AI 貓咪的訊息會由虎科同學回，推播照常。10:30 自動恢復。
+- 你的 LINE userId 已設為 owner。**12/21 07:45–18:00 會自動暫停**，讓你能用自己的帳號在第 6 頁示範；這段時間你傳給 AI 貓咪的訊息會由虎科同學回，推播照常。18:00 自動恢復。
 - 模式目前是 `closed`；密語**還沒設**，請上課前一晚 `sudo huwei-line passwd`。
 
 ## 架構一句話
@@ -66,7 +66,7 @@ ssh gcp          # 或 ssh yillkid@cms-server
 | 約 08:19 | 老師 | 第 6 頁：用自己的 LINE 示範「遊客先自我介紹」（備忘稿有步驟和照片連結） |
 | 第三部 | 老師 | 公布密語給學生（後台模式） |
 | 09:45 | 老師 | **現場** `sudo huwei-line passwd` 換掉密語，請學生再試一次 → 看到「通行證已過期」 |
-| 10:30 | 自動排程 | `huwei-line off`，webhook 切回家庭 BOT |
+| 18:00 | 自動排程 | `huwei-line off`＋`owner-on`，webhook 切回家庭 BOT |
 
 ## 學生在站台上用的後台指令
 
@@ -118,6 +118,10 @@ curl -X PUT https://api.line.me/v2/bot/channel/webhook/endpoint \
 ⚠️ `systemctl restart cloudflared` 會讓整條 tunnel 斷約 1 分鐘（4-learn、eva-admin 等都會斷），**上課中不要重啟**。
 
 ## 課後收尾
+
+- 遊客對話紀錄（最近 10 輪）：`/srv/huwei-line/state/history/`，課後 `sudo rm -rf /srv/huwei-line/state/history/*`
+- 遊客身分、位置：存在 `config.json` 的 `who`、`where`
+
 
 1. `sudo huwei-line off`（排程會自動做）
 2. 要完全停掉：`sudo docker stop huwei-line`
