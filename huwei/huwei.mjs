@@ -282,7 +282,8 @@ else if (cmd === 'story') {
     process.exit(0); }
   console.log(`📖 ${st['正式名稱'] || l}\n`);
   console.log(`【簡介】${st['簡介'] || '（還沒寫）'}`);
-  if (st['訪談內容']) console.log(`\n【訪談】${st['與談人'] ? st['與談人'] + '：' : ''}${st['訪談內容']}`);
+  if (st['與談人']) console.log(`\n【與談人】${st['與談人']}`);
+  if (st['訪談內容']) console.log(`\n【訪談內容】${st['訪談內容']}`);
   if (st['導覽員補充']) console.log(`\n【導覽員補充】${st['導覽員補充']}`);
   console.log(`\n來源：虎科同學 v3 故事表 https://docs.google.com/spreadsheets/d/${STORY_SHEET}/edit`);
 }
