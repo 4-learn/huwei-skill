@@ -48,7 +48,7 @@ function audiences() {
   if (!existsSync(AUD_F)) return [];
   return readFileSync(AUD_F, 'utf8').split(/^## /m).slice(1).map(b => { const [h, ...r] = b.split('\n'); const [code, label] = h.split('｜').map(x => x.trim());
     const lines = r.join('\n').trim().split('\n'); const ackL = lines.find(l => /記住時[:：]/.test(l)) || '';
-    return { code, label: label || code, ack: ackL.replace(/^[-\s]*記住時[:：]\s*/, '').trim(), rules: lines.filter(l => l !== ackL).join('\n').trim() }; }).filter(a => a.code);
+    return { code: code.trim(), label: (label || code).trim(), ack: ackL.replace(/^[-\s]*記住時[:：]\s*/, '').trim(), rules: lines.filter(l => l !== ackL).join('\n').trim() }; }).filter(a => /^[a-z]+$/.test(a.code));
 }
 const audienceOf = (u) => { const c = cfg(); const code = (c.who || {})[u] || 'general'; return audiences().find(a => a.code === code) || audiences().find(a => a.code === 'general') || null; };
 const setAudience = (u, code) => { const c = cfg(); c.who = { ...(c.who || {}), [u]: code }; saveCfg(c); };
