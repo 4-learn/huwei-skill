@@ -217,10 +217,10 @@ async function admin(req, url, body) {
     const name = String(body.name || ''); c.personas = (c.personas || []).filter(x => x.name !== name); saveCfg(c);
     log({ ev: 'unpublish', name, group: p.group }); return [200, { ok: true, personas: c.personas }];
   }
-  if (url.pathname === '/admin/story-edit') {   // 改故事表：只開放「導覽員補充」，經 Apps Script 寫入，記下是哪一組
+  if (url.pathname === '/admin/story-edit') {   // 改故事表：有通行證就能改 4 個故事欄位，經 Apps Script 寫入，記下是哪一組
     const api = rd(join(SECRETS, 'story_api_url')); if (!api) return [500, { ok: false, error: '老師還沒設定故事表寫入網址' }];
-    const field = String(body.field || '導覽員補充'); if (field !== '導覽員補充') return [403, { ok: false, error: '同學只能改「導覽員補充」，其他欄位請找老師' }];
-    const mode = body.mode === 'replace' ? 'replace' : 'append'; const text = String(body.text || '').slice(0, 1500);
+    const field = String(body.field || '導覽員補充'); if (!['簡介', '與談人', '訪談內容', '導覽員補充'].includes(field)) return [400, { ok: false, error: '只能改：簡介、與談人、訪談內容、導覽員補充' }];
+    const mode = body.mode === 'replace' ? 'replace' : 'append'; const text = String(body.text || '').slice(0, 3000);
     if (!text.trim()) return [400, { ok: false, error: '沒有要寫入的文字' }];
     try { const r = await fetch(api, { method: 'POST', body: JSON.stringify({ landmark: String(body.landmark || ''), field, mode, text, who: (p.group || '同學') + '（後台）' }) }); const d = await r.json();
       log({ ev: 'story-edit', group: p.group, landmark: body.landmark, ok: !!d.ok }); return [d.ok ? 200 : 400, d]; }

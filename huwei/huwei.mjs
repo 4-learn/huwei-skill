@@ -254,11 +254,11 @@ else if (cmd === 'miss') {
   console.log('\n--- 用 present 給老師看（最多 4 張）---\n' + res.slice(0, 4).map(r => `${r.path}\t正解 ${r.truth}，BOT 答 ${r.pred}`).join('\n'));
 }
 
-// 改故事表：要先「進入後台」拿到通行證；同學只能改「導覽員補充」。守門的是 LINE 那台機器，這裡沒有寫入網址
+// 改故事表：要先「進入後台」拿到通行證；有通行證就能改 4 個故事欄位。守門的是 LINE 那台機器，這裡沒有寫入網址
 else if (cmd === 'story-edit') {
   const [l, field, mode] = args; const text = args.slice(3).join(' ');
-  if (!l || !['append', 'replace'].includes(mode) || !text) die('用法：story-edit <地標> 導覽員補充 <append|replace> <文字>');
-  if (field !== '導覽員補充') die('同學只能改「導覽員補充」這一欄；簡介、與談人、訪談內容請找老師');
+  const FIELDS = ['簡介', '與談人', '訪談內容', '導覽員補充'];
+  if (!l || !FIELDS.includes(field) || !['append', 'replace'].includes(mode) || !text) die(`用法：story-edit <地標> <${FIELDS.join('|')}> <append|replace> <文字>`);
   const BASE = existsSync(join(DATA, 'line_admin_url.txt')) ? readFileSync(join(DATA, 'line_admin_url.txt'), 'utf8').trim() : '';
   const PASS_F = join(DATA, '.line_pass'); const tok = existsSync(PASS_F) ? readFileSync(PASS_F, 'utf8').trim() : '';
   if (!BASE) die('後台還沒開，請老師設定');
@@ -373,7 +373,7 @@ else if (['skill-new', 'skill-edit', 'skills', 'skill-show'].includes(cmd)) {
 |---|---|
 | 認照片是哪個地標 | \`ask <照片>\`（不認得就照實說不認得，不准自己猜） |
 | 讀地標故事（故事表 Google Sheet） | \`story <地標>\`，**不要自己去開 Google Sheet 網址** |
-| 改故事表（要先進後台，只能改導覽員補充） | \`story-edit <地標> 導覽員補充 <append|replace> <文字>\`（先給同學看、說好才寫） |
+| 改故事表（要先進後台） | \`story-edit <地標> <簡介|與談人|訪談內容|導覽員補充> <append|replace> <文字>\`（先給同學看、說好才寫） |
 | 雲林天氣 | \`weather [鄉鎮]\` |
 | 其他上網查（新聞、營業時間、交通） | \`search <關鍵字>\`，**不要用內建的 web_search** |
 | 看相簿／加照片 | \`album <地標>\`／\`add <地標> <照片>\` |
@@ -453,7 +453,7 @@ else {
   node huwei.mjs exam [--plain] [--limit N] [--only 地標]  考試
   node huwei.mjs miss [地標]            上次答錯的照片
   node huwei.mjs story <地標>           讀故事表（Google Sheet）
-  node huwei.mjs story-edit <地標> 導覽員補充 <append|replace> <文字>  改故事表（要先進後台）
+  node huwei.mjs story-edit <地標> <欄位> <append|replace> <文字>  改故事表（要先進後台）
   node huwei.mjs weather [鄉鎮]         雲林天氣（中央氣象署）
   node huwei.mjs search <問題>          上網查即時資訊（附來源）
   node huwei.mjs skills                 列出課程 skill（標出沒生效的）
