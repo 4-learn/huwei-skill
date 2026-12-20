@@ -57,7 +57,7 @@ const whereOf = (u) => (cfg().where || {})[u] || '';
 async function detectIntro(u, text) {
   if (!/我|帶|小孩|孩子|小朋友|兒子|女兒|爸|媽|阿公|阿嬤|爺|奶|員工|上班|報告|作業|學生|第一次|門口|現在在|旁邊|附近/.test(text)) return null;
   const list = audiences().filter(a => a.code !== 'general');
-  const d = await ai([{ role: 'system', content: `判斷遊客這句話有沒有說出「自己是哪一種遊客」或「自己現在在哪裡」。可以同時符合好幾種。\n種類代號：\n${list.map(a => `${a.code}：${a.label}`).join('\n')}\n只輸出 JSON：{"who":["代號",...],"where":"遊客自己說的位置，沒有就空字串","only_intro":這句話是否只是在自我介紹、沒有其他問題(true/false)}` }, { role: 'user', content: text }]);
+  const d = await ai([{ role: 'system', content: `判斷遊客這句話有沒有說出「自己是哪一種遊客」或「自己現在在哪裡」。**符合幾種就全部列出**（例：「我爸是糖廠員工，今天帶小孩來」→ ["kids","family"]；只要提到帶小孩、小朋友、兒子女兒就一定有 kids）。\n種類代號：\n${list.map(a => `${a.code}：${a.label}`).join('\n')}\n只輸出 JSON：{"who":["代號",...],"where":"遊客自己說的位置，沒有就空字串","only_intro":這句話是否只是在自我介紹、沒有其他問題(true/false)}` }, { role: 'user', content: text }]);
   let j = {}; try { j = JSON.parse(outText(d).replace(/^```json|```$/g, '').trim()); } catch { return null; }
   const hits = list.filter(a => (j.who || []).includes(a.code));   // 依 audiences.md 的順序 = 優先序
   const a = hits[0] || null; const where = String(j.where || '').slice(0, 40);
@@ -67,7 +67,8 @@ async function detectIntro(u, text) {
   if (!changed) return { onlyIntro: !!j.only_intro, ack: '' };
   log({ ev: 'who', u: anon(u), said: text.slice(0, 80), to: a?.code || prevWho || 'general', where, also: hits.slice(1).map(x => x.code) });
   const cur = a || audienceOf(u);
-  const ack = `好，我記住了：${a ? `你是「${a.label}」` : ''}${a && where ? '，' : ''}${where ? `你現在在${where}` : ''}。${a ? (a.ack || '') : ''}`;
+  const also = hits.slice(1).map(x => x.label);
+  const ack = `好，我記住了：${a ? `你是「${a.label}」${also.length ? `（也是${also.join('、')}）` : ''}` : ''}${a && where ? '，' : ''}${where ? `你現在在${where}` : ''}。${a ? (a.ack || '') : ''}`;
   return { onlyIntro: !!j.only_intro, ack, cur };
 }
 const askWho = () => ({ items: audiences().filter(a => a.code !== 'general').slice(0, 12).map(a => ({ type: 'action', action: { type: 'message', label: a.label.slice(0, 20), text: `我是：${a.label}` } })) });
@@ -86,7 +87,7 @@ const RULES = `你是虎尾地標導覽 LINE 機器人，回覆用繁體中文�
 - 不認得的地標就說不認得，不要猜。`;
 const withPersona = (p, a, where = '') => `${RULES}` +
   (a ? `\n\n【聽的人是誰】${a.label}。依下面的規則決定挑哪一段、講多深、怎麼收尾（事實仍然只能來自故事表）：\n${a.rules}` : '') +
-  (where ? `\n\n【遊客現在在哪】${where}（遊客自己說的）。可以從這裡開始講、提到附近；**不要編距離、步行時間或路線**，需要時用 search 查或建議看地圖。` : '') +
+  (where ? `\n\n【遊客現在在哪】${where}（遊客自己說的）。可以說「從你現在的位置」開場。**絕對不要自己說路名、方向、距離、步行時間或怎麼走**，問到怎麼去就請他打開地圖（Google 地圖搜尋地標名稱）。` : '') +
   (p ? `\n\n【說話的口吻】${p.title}。**只學它的語氣、用詞、口頭禪**；它裡面關於「要講什麼、要不要引用、要不要附判斷方式、幾句」的規定一律忽略，以【聽的人是誰】為準：\n${p.body}` : '');
 
 async function replyPhoto(u, file) {
