@@ -36,7 +36,7 @@ echo "<CWA 授權碼>" > $DSH_HOME/skills/huwei/data/.cwa_key   # 中央氣象�
 bash /tmp/huwei-skill/course-mode/install.sh                # 開課時
 ```
 
-LINE 程式：見 [line/OPS.md](line/OPS.md)。
+LINE 程式：見 [line/OPS.md](line/OPS.md)。**從零重建（下學期）：見 [REBUILD.md](REBUILD.md)。**
 
 ## 指令（`node huwei.mjs <指令>`）
 
